@@ -29,9 +29,9 @@ use crate::read::{self, Scanned, is_token_octet, lower_cmp};
 /// [`Display`](fmt::Display) writes the canonical text: the type, `/` and the subtype, then for
 /// each parameter `;`, its name, `=` and its value, written as a token where it is a token and
 /// otherwise as a quoted string whose `"` and `\` are escaped by a `\`, with no whitespace. RFC
-/// 9110 makes the order of parameters meaningless and a token equal to its quoted form, and chooses
-/// no spelling: this is the library's. It reads back as the same media type, and is never longer
-/// than the text that was read.
+/// 6838 attaches no meaning to the order of parameters, RFC 9110 makes a token equal to its quoted
+/// form, and neither chooses a spelling: this is the library's. It reads back as the same media
+/// type, and is never longer than the text that was read.
 ///
 /// ```
 /// use ltr8_http::MediaType;

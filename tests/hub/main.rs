@@ -1,0 +1,867 @@
+//! Asks the library every case of the hub's conformance suite.
+
+mod suite;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use ltr8_http::{
+    Constraint, MediaType, MediaTypeError, MediaTypeParser, Reason, is_media_type_name,
+};
+use serde_json::{Map, Value, json};
+use suite::{Answer, Asked, Case};
+
+/// What a read answers, in the suite's terms. An accepted text gives its media type.
+#[derive(Debug, PartialEq)]
+enum Said {
+    Accepted(Shape),
+    Reason(&'static str, Option<usize>),
+    Constraint(&'static str),
+}
+
+/// A media type as the suite states it.
+#[derive(Debug, PartialEq, Clone)]
+struct Shape {
+    type_: String,
+    subtype: String,
+    parameters: Vec<(String, String)>,
+    suffix: Option<String>,
+}
+
+/// The options of a case, as a program writes them.
+#[derive(Debug, Default, Clone)]
+struct Options {
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    allow_parameters: Option<bool>,
+    types: Option<Vec<String>>,
+    suffixes: Option<Vec<String>>,
+}
+
+/// How a case's options come out.
+enum Made {
+    Parser(Options),
+    Refused,
+    /// An option that a `usize` holds no value for, so that no program can give it.
+    Unspeakable,
+}
+
+#[derive(Debug)]
+enum Asking {
+    Asked,
+    Unspeakable,
+}
+
+/// The families of the suite and the cases of each, as the hub's README states them.
+const FAMILIES: [(&str, usize); 16] = [
+    ("beyond-ascii", 169),
+    ("choice-canonical-text", 32),
+    ("choice-length-limit", 97),
+    ("choice-obs-text", 64),
+    ("first-fault", 29),
+    ("host-patterns", 75),
+    ("media-ranges", 24),
+    ("module-tables", 49),
+    ("names", 543),
+    ("no-utf8", 274),
+    ("options", 187),
+    ("parameters", 622),
+    ("quoted", 280),
+    ("restricted-names", 326),
+    ("rfc-examples", 64),
+    ("sampled", 300),
+];
+
+/// The formats and the cases of each.
+const FORMATS: [(&str, usize); 2] = [("media-type", 2782), ("restricted-name", 353)];
+
+#[test]
+fn the_port_answers_every_case() {
+    let suite = suite::read(&suite::directory("ltr8-http", "LTR8_HUB_HTTP"));
+    let mut failures = Vec::new();
+    let (mut skipped, mut octets, mut unspeakable) = (0, 0, 0);
+    let mut families: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut formats: BTreeMap<&str, usize> = BTreeMap::new();
+    for case in &suite.cases {
+        let family = case.id.split('.').next().expect("a family");
+        *families.entry(family).or_default() += 1;
+        *formats.entry(case.format.as_str()).or_default() += 1;
+        // The port declares that it lacks `lone_surrogates` and skips what that marks.
+        if matches!(case.asked, Asked::LoneSurrogates) {
+            skipped += 1;
+            continue;
+        }
+        if matches!(case.asked, Asked::Octets(_)) {
+            octets += 1;
+        }
+        match judge(case) {
+            Ok(Asking::Asked) => {}
+            Ok(Asking::Unspeakable) => unspeakable += 1,
+            Err(what) => failures.push(format!("{}: {what}", case.id)),
+        }
+    }
+    let ran = suite.cases.len() - skipped;
+    println!(
+        "{} files, {ran} cases run, {} passed, {skipped} skipped for the capability \
+         lone_surrogates, {} faults; {unspeakable} of those run state an option that a usize \
+         cannot hold",
+        suite.files,
+        ran - failures.len(),
+        suite.faults.len()
+    );
+    assert!(suite.faults.is_empty(), "{:#?}", suite.faults);
+    assert!(
+        failures.is_empty(),
+        "{} failed: {failures:#?}",
+        failures.len()
+    );
+    // The counts are of the commit that the suite is pinned to, so that none goes unasked unseen.
+    assert_eq!(families, BTreeMap::from(FAMILIES));
+    assert_eq!(formats, BTreeMap::from(FORMATS));
+    assert_eq!(
+        (suite.files, suite.cases.len(), ran, skipped),
+        (16, 3135, 3128, 7)
+    );
+    // The README's table of capabilities is held to the cases that mark each, and a declaration
+    // that marks no case, or a skip that none marks, is a failure.
+    assert_eq!(
+        suite.capabilities,
+        BTreeMap::from([
+            ("lone_surrogates".to_owned(), 7),
+            ("octets".to_owned(), 310)
+        ])
+    );
+    assert_eq!(skipped, 7, "the declaration marks the cases it skips");
+    assert_eq!(
+        octets, 310,
+        "the cases of octets are run, and none is skipped"
+    );
+    assert_eq!(
+        unspeakable, 2,
+        "the cases of an option below 0 are run, as refusals of the options"
+    );
+}
+
+/// A suite of another version of the case format is refused, and the message names the one found.
+#[test]
+fn a_suite_of_another_version_is_refused_by_name() {
+    let readme = |line: &str| format!("# The suite\n\n{line}\n\n## The version\n");
+    assert_eq!(
+        suite::check_version(&readme(
+            "The cases are written to version 2 of the case format."
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        suite::check_version(&readme(
+            "The cases are written to version 3 of the case format."
+        )),
+        Err("the suite is of version 3 of the case format, and this reader reads 2".into())
+    );
+    assert_eq!(
+        suite::check_version("# The suite\n"),
+        Err("the suite's README states no version of the case format".into())
+    );
+}
+
+/// A suite that is not fetched fails the tests, and is never skipped.
+#[test]
+#[should_panic(expected = "run scripts/fetch-references.sh")]
+fn a_suite_that_is_not_fetched_fails() {
+    suite::cases_in(Path::new("/nonexistent/hub"));
+}
+
+fn text_case(format: &str, input: &str, answer: Answer, options: Value) -> Case {
+    Case {
+        id: "a-case".into(),
+        format: format.into(),
+        options: options.as_object().expect("an object").clone(),
+        asked: Asked::Text(input.into()),
+        answer,
+    }
+}
+
+fn accepted(value: Value, written: Option<&str>) -> Answer {
+    Answer::Accepted(value, written.map(str::to_owned))
+}
+
+fn reason(reason: &str, index: Option<usize>) -> Answer {
+    Answer::Reason(reason.into(), index)
+}
+
+/// An option the reader passed over would leave a case that passes for another reason.
+#[test]
+fn a_case_of_an_option_not_known_fails() {
+    let judged = |options: Value| {
+        judge(&Case {
+            id: "a-case".into(),
+            format: "media-type".into(),
+            options: options.as_object().expect("an object").clone(),
+            asked: Asked::Options,
+            answer: Answer::Options,
+        })
+        .map(|_| ())
+    };
+    assert_eq!(judged(json!({ "max_length": 5, "min_length": 6 })), Ok(()));
+    assert_eq!(judged(json!({ "types": [] })), Ok(()));
+    let refusal = judged(json!({ "max_length": 5, "allow_space": true })).expect_err("a fault");
+    assert!(refusal.contains("does not know"), "{refusal}");
+    let refusal = judged(json!({ "max_length": "5" })).expect_err("a fault");
+    assert!(refusal.contains("no whole number"), "{refusal}");
+    let refusal = judged(json!({ "allow_parameters": 1 })).expect_err("a fault");
+    assert!(refusal.contains("no boolean"), "{refusal}");
+    let refusal = judged(json!({ "types": "text" })).expect_err("a fault");
+    assert!(refusal.contains("no list of names"), "{refusal}");
+    let refusal = judged(json!({ "types": [1] })).expect_err("a fault");
+    assert!(refusal.contains("no list of names"), "{refusal}");
+}
+
+/// A restricted name has no option and no refusal, and a case that states one is a fault of the
+/// suite, which the reader says and does not pass over.
+#[test]
+fn a_case_of_a_name_with_an_option_or_a_reason_fails() {
+    let name =
+        |options: Value, answer: Answer| text_case("restricted-name", "text", answer, options);
+    assert!(judge(&name(json!({}), accepted(json!(true), None))).is_ok());
+    let fault = judge(&name(
+        json!({ "max_length": 5 }),
+        accepted(json!(true), None),
+    ))
+    .expect_err("a fault");
+    assert!(fault.contains("no option"), "{fault}");
+    let fault = judge(&name(json!({}), reason("TYPE_LENGTH", Some(0)))).expect_err("a fault");
+    assert!(fault.contains("answers whether"), "{fault}");
+    let fault = judge(&name(json!({}), accepted(json!("true"), None))).expect_err("a fault");
+    assert!(fault.contains("no boolean"), "{fault}");
+}
+
+/// A member of an answer that the contract does not name is a fault, and not left unread.
+#[test]
+fn an_unknown_member_of_an_answer_fails() {
+    let case = |answer: Value| {
+        text_case(
+            "media-type",
+            "text/plain",
+            accepted(answer, Some("text/plain")),
+            json!({}),
+        )
+    };
+    let known = json!({ "parameters": {}, "subtype": "plain", "type": "text" });
+    assert!(judge(&case(known)).is_ok());
+    let extra = json!({ "extra": 1, "parameters": {}, "subtype": "plain", "type": "text" });
+    let fault = judge(&case(extra)).expect_err("a fault");
+    assert!(
+        fault.contains("extra") && fault.contains("does not name"),
+        "{fault}"
+    );
+    let numbered = json!({ "parameters": { "a": 1 }, "subtype": "plain", "type": "text" });
+    let fault = judge(&case(numbered)).expect_err("a fault");
+    assert!(fault.contains("no string"), "{fault}");
+}
+
+/// A stated index that is past the end of its text is a fault of the suite, and not an index
+/// that clamps.
+#[test]
+fn an_index_past_the_end_of_its_text_is_a_fault() {
+    let case = |index| {
+        text_case(
+            "media-type",
+            "a",
+            reason("NO_SLASH", Some(index)),
+            json!({}),
+        )
+    };
+    let fault = judge(&case(2)).expect_err("a fault");
+    assert!(
+        fault.contains("past the end") || fault.contains("no index"),
+        "{fault}"
+    );
+    // `a/` is refused for its subtype's length at 2, the end of the text, and 3 is past it.
+    let case = |index| {
+        text_case(
+            "media-type",
+            "a/",
+            reason("SUBTYPE_LENGTH", Some(index)),
+            json!({}),
+        )
+    };
+    assert!(judge(&case(2)).is_ok());
+    let fault = judge(&case(3)).expect_err("a fault");
+    assert!(fault.contains("past the end"), "{fault}");
+}
+
+/// A wrong answer in a case, of each kind, is found by the reader. `ltr8cases.py plant` does the
+/// same to a copy of the whole suite, which `scripts/test-planted.sh` runs.
+#[test]
+fn a_wrong_answer_fails() {
+    let media = |input: &str, answer: Answer, options: Value| {
+        text_case("media-type", input, answer, options)
+    };
+    let constraint = |name: &str| Answer::Constraint(name.into());
+    let plain = || json!({ "parameters": {}, "subtype": "plain", "type": "text" });
+    let with_charset = |value: &str| json!({ "parameters": { "charset": value }, "subtype": "plain", "type": "text" });
+    let none = || json!({});
+
+    // The right answers, so that each wrong one below fails for what it plants.
+    for right in [
+        media("text", reason("NO_SLASH", None), none()),
+        media("text/a b", reason("SEPARATOR", Some(7)), none()),
+        media("a/b;c", reason("PARAMETER_NAME", Some(5)), none()),
+        media("\u{e9}/b", reason("TYPE_CHARACTER", Some(0)), none()),
+        media("a/b;c=\u{e9}", reason("NO_VALUE", Some(6)), none()),
+        media(
+            "text/plain;charset=UTF-8",
+            accepted(with_charset("utf-8"), Some("text/plain;charset=utf-8")),
+            none(),
+        ),
+        media("text/plain", accepted(plain(), Some("text/plain")), none()),
+        media(
+            "text/plain",
+            constraint("types"),
+            json!({ "types": ["image"] }),
+        ),
+        media(
+            "text/plain",
+            constraint("max_length"),
+            json!({ "max_length": 5 }),
+        ),
+        media("text/plain", Answer::Options, json!({ "max_length": 0 })),
+        text_case(
+            "restricted-name",
+            "a*",
+            accepted(json!(false), None),
+            none(),
+        ),
+    ] {
+        assert_eq!(
+            judge(&right).map(|_| ()),
+            Ok(()),
+            "{:?}",
+            right.asked_text()
+        );
+    }
+
+    // The reason, the index, the constraint, the value, the written text and the verdict.
+    let wrong = [
+        media("text", reason("SEPARATOR", None), none()),
+        media("text", reason("NO_SLASH", Some(0)), none()),
+        media("text/a b", reason("SEPARATOR", Some(6)), none()),
+        media("text/a b", reason("SEPARATOR", None), none()),
+        media("text/a b", reason("TRAILING_WHITESPACE", Some(6)), none()),
+        media("\u{e9}/b", reason("TYPE_CHARACTER", Some(1)), none()),
+        media(
+            "text/plain;charset=UTF-8",
+            accepted(with_charset("UTF-8"), Some("text/plain;charset=utf-8")),
+            none(),
+        ),
+        media(
+            "text/plain;charset=UTF-8",
+            accepted(with_charset("utf-8"), Some("text/plain;charset=UTF-8")),
+            none(),
+        ),
+        media("text/plain", accepted(plain(), Some("text/plain;")), none()),
+        media(
+            "text/plain",
+            accepted(
+                json!({ "parameters": {}, "subtype": "plain", "suffix": "", "type": "text" }),
+                Some("text/plain"),
+            ),
+            none(),
+        ),
+        media("text/plain", accepted(plain(), None), none()),
+        media("text/plain", reason("NO_SLASH", None), none()),
+        media("text/plain", Answer::Options, none()),
+        media(
+            "text/plain",
+            constraint("suffixes"),
+            json!({ "types": ["image"] }),
+        ),
+        media(
+            "text/plain",
+            constraint("types"),
+            json!({ "types": ["text"] }),
+        ),
+        media("text/plain", Answer::Options, json!({ "max_length": 5 })),
+        text_case("restricted-name", "a*", accepted(json!(true), None), none()),
+        text_case(
+            "restricted-name",
+            "ab",
+            accepted(json!(false), None),
+            none(),
+        ),
+    ];
+    for case in wrong {
+        assert!(judge(&case).is_err(), "{:?}", case.asked_text());
+    }
+}
+
+impl Case {
+    fn asked_text(&self) -> String {
+        match &self.asked {
+            Asked::Text(text) => text.clone(),
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn judge(case: &Case) -> Result<Asking, String> {
+    match case.format.as_str() {
+        "media-type" => {}
+        "restricted-name" => return judge_name(case),
+        other => {
+            return Err(format!(
+                "is of the format {other}, which this reader does not know"
+            ));
+        }
+    }
+    if let Asked::Value = &case.asked {
+        return Err("is a value to write, which no media type is made from".into());
+    }
+    let options = match (make(&case.options)?, &case.answer) {
+        (Made::Parser(_), Answer::Options) => return Err("the options are not refused".into()),
+        (Made::Parser(options), _) => options,
+        (Made::Refused, Answer::Options) => return Ok(Asking::Asked),
+        (Made::Unspeakable, Answer::Options) => return Ok(Asking::Unspeakable),
+        _ => return Err("the options are refused".into()),
+    };
+    let (text, units): (Vec<u8>, Option<&str>) = match &case.asked {
+        Asked::Text(text) => (text.as_bytes().to_vec(), Some(text)),
+        Asked::Octets(octets) => (octets.clone(), None),
+        _ => return Err("asks nothing".into()),
+    };
+    let expected = match &case.answer {
+        Answer::Accepted(value, _) => Said::Accepted(shape(value)?),
+        Answer::Reason(reason, index) => Said::Reason(
+            reason_named(reason)?,
+            index
+                .map(|index| byte_index(units, &text, index))
+                .transpose()?,
+        ),
+        Answer::Constraint(constraint) => Said::Constraint(constraint_named(constraint)?),
+        Answer::Options | Answer::Written => return Err("states no answer to a read".into()),
+    };
+    // The reason has an index exactly where the contract says: `NO_SLASH` has none.
+    if let Said::Reason(reason, index) = &expected {
+        if index.is_none() != (*reason == "NO_SLASH") {
+            return Err(format!("states {reason} with {index:?} as its index"));
+        }
+    }
+    let accepted = matches!(expected, Said::Accepted(_));
+    let parser = parser_of(&options).map_err(|error| error.to_string())?;
+
+    // The same text inside a larger one, read from a slice of it, as if it were all there is.
+    // What stands before and after changes no answer, and an index counts from the slice.
+    let mut said = vec![("bytes", ask(&parser, &text))];
+    for (before, after) in [
+        ("", ""),
+        ("A", "A"),
+        ("/", "/"),
+        (";", ";"),
+        ("\"", "\""),
+        ("\u{e9}", "\u{e9}"),
+        ("text/plain;", " "),
+    ] {
+        let mut larger = before.as_bytes().to_vec();
+        larger.extend(&text);
+        larger.extend(after.as_bytes());
+        let slice = &larger[before.len()..before.len() + text.len()];
+        said.push(("a slice of bytes", ask(&parser, slice)));
+    }
+    if let Some(text) = units {
+        said.push(("text", ask(&parser, text)));
+        said.push(("owned text", ask(&parser, &text.to_owned())));
+    }
+    // A plain read of a case with no option.
+    if case.options.is_empty() {
+        said.push(("the plain read of bytes", said_of(MediaType::parse(&text))));
+        if let Some(text) = units {
+            said.push(("the plain read of a text", said_of(MediaType::parse(text))));
+            said.push(("from_str", said_of(text.parse::<MediaType>())));
+        }
+        let built = MediaTypeParser::builder()
+            .build()
+            .map_err(|e| e.to_string())?;
+        said.push(("a parser built with no option", ask(&built, &text)));
+        if built != MediaTypeParser::ANY {
+            return Err("a parser of no option is not the parser of the plain reads".into());
+        }
+        if MediaType::is_valid(&text) != accepted {
+            return Err(format!("the plain is_valid answered {}", !accepted));
+        }
+    }
+    for (entry, said) in said {
+        if said != expected {
+            return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
+        }
+    }
+    if parser.is_valid(&text) != accepted {
+        return Err(format!("is_valid answered {}", !accepted));
+    }
+    match (&case.answer, &expected) {
+        (Answer::Accepted(_, written), Said::Accepted(shape)) => {
+            let written = written.as_deref().ok_or("states no written text")?;
+            let media_type = parser
+                .parse(&text)
+                .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
+            accepted_asks(&parser, &media_type, shape, written, text.len())?;
+        }
+        (Answer::Constraint(_), Said::Constraint(name)) => judge_value(&options, &text, name)?,
+        _ => {}
+    }
+    Ok(Asking::Asked)
+}
+
+/// The judgement of the value that the text reads to, by the case's options: it names the option
+/// that a read of the text names. A constraint on the text, `min_length` or `max_length`, is
+/// judged of no value.
+fn judge_value(options: &Options, text: &[u8], name: &str) -> Result<(), String> {
+    if matches!(name, "min_length" | "max_length") {
+        return Ok(());
+    }
+    // The text read with every option that names a constraint on the value taken away.
+    let on_the_text = Options {
+        min_length: options.min_length,
+        max_length: options.max_length,
+        ..Options::default()
+    };
+    let value = parser_of(&on_the_text)
+        .map_err(|error| error.to_string())?
+        .parse(text)
+        .map_err(|error| {
+            format!("the text does not read without the value's options: {error:?}")
+        })?;
+    let violation = parser_of(options)
+        .map_err(|error| error.to_string())?
+        .violation(&value);
+    match violation.map(constraint_name) {
+        Some(found) if found == name => Ok(()),
+        other => Err(format!(
+            "violation of the value named {other:?}, not {name}"
+        )),
+    }
+}
+
+/// The questions that every accepted case asks.
+fn accepted_asks(
+    parser: &MediaTypeParser<'_>,
+    media_type: &MediaType,
+    shape: &Shape,
+    written: &str,
+    read: usize,
+) -> Result<(), String> {
+    if media_type.to_string() != written {
+        return Err(format!("expected the text {written}, wrote {media_type}"));
+    }
+    if parser.violation(media_type).is_some() {
+        return Err("the judgement of the value read names an option".into());
+    }
+    if media_type.type_() != shape.type_ || media_type.subtype() != shape.subtype {
+        return Err("the type or the subtype differs".into());
+    }
+    if media_type.suffix() != shape.suffix.as_deref() {
+        return Err(format!("the suffix is {:?}", media_type.suffix()));
+    }
+    let parameters: Vec<(String, String)> = media_type
+        .parameters()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    if parameters != shape.parameters || media_type.parameters().len() != parameters.len() {
+        return Err(format!("the parameters are {parameters:?}"));
+    }
+    for (name, value) in &parameters {
+        let upper = name.to_ascii_uppercase();
+        if media_type.parameter(name) != Some(value) || media_type.parameter(&upper) != Some(value)
+        {
+            return Err(format!("the parameter {name} is not found by its name"));
+        }
+    }
+    if media_type.parameter("zz-not-there").is_some() {
+        return Err("a parameter that is not there is found".into());
+    }
+    // The text written is a media type, the same one, written as it is. It is read with the
+    // greatest `max_length`, since the case's `min_length` or `types` is of the text it read.
+    let again = MediaTypeParser::builder()
+        .max_length(8192)
+        .build()
+        .map_err(|e| e.to_string())?
+        .parse(written)
+        .map_err(|error| format!("the text written does not read: {error:?}"))?;
+    if again != *media_type || again.to_string() != written {
+        return Err("the text written reads as another media type, or is written otherwise".into());
+    }
+    // RFC 9110 gives a media type no canonical spelling, and the library's is never the longer.
+    if written.len() > read {
+        return Err(format!(
+            "the text written is longer than the {read} octets read"
+        ));
+    }
+    Ok(())
+}
+
+/// `restricted-name` answers whether, and no reason, index or constraint.
+fn judge_name(case: &Case) -> Result<Asking, String> {
+    if !case.options.is_empty() {
+        return Err("is a question of a name, which has no option".into());
+    }
+    let Answer::Accepted(Value::Bool(expected), None) = &case.answer else {
+        return match &case.answer {
+            Answer::Accepted(other, _) => Err(format!("states {other}, which is no boolean")),
+            _ => Err("states a refusal of a format that answers whether".into()),
+        };
+    };
+    let (text, units): (Vec<u8>, Option<&str>) = match &case.asked {
+        Asked::Text(text) => (text.as_bytes().to_vec(), Some(text)),
+        Asked::Octets(octets) => (octets.clone(), None),
+        _ => return Err("asks nothing".into()),
+    };
+    let mut said = vec![("bytes", is_media_type_name(&text))];
+    for (before, after) in [("", ""), ("a", "a"), ("/", "/"), ("\u{e9}", "\u{e9}")] {
+        let mut larger = before.as_bytes().to_vec();
+        larger.extend(&text);
+        larger.extend(after.as_bytes());
+        let slice = &larger[before.len()..before.len() + text.len()];
+        said.push(("a slice of bytes", is_media_type_name(slice)));
+    }
+    if let Some(text) = units {
+        said.push(("text", is_media_type_name(text)));
+    }
+    for (entry, answer) in said {
+        if answer != *expected {
+            return Err(format!("{entry}: expected {expected}, answered {answer}"));
+        }
+    }
+    Ok(Asking::Asked)
+}
+
+/// The suite counts code points, and the library counts the bytes of a text, which is the same
+/// text as UTF-8 or the octets of a case that states some.
+fn byte_index(text: Option<&str>, octets: &[u8], index: usize) -> Result<usize, String> {
+    match text {
+        Some(text) => {
+            if index > text.chars().count() {
+                return Err(format!(
+                    "states the index {index}, past the end of its text"
+                ));
+            }
+            Ok(text.chars().take(index).map(char::len_utf8).sum())
+        }
+        None if index > octets.len() => Err(format!(
+            "states the index {index}, past the end of its octets"
+        )),
+        None => Ok(index),
+    }
+}
+
+fn make(options: &Map<String, Value>) -> Result<Made, String> {
+    let mut made = Options::default();
+    let mut unspeakable = false;
+    for (name, value) in options {
+        match name.as_str() {
+            "min_length" | "max_length" => {
+                let number = value.as_i64().ok_or(format!("{name} is no whole number"))?;
+                // A number below 0 cannot be given: the port is not asked it, and so refuses it.
+                match usize::try_from(number) {
+                    Ok(number) if name == "min_length" => made.min_length = Some(number),
+                    Ok(number) => made.max_length = Some(number),
+                    Err(_) => unspeakable = true,
+                }
+            }
+            "allow_parameters" => {
+                made.allow_parameters =
+                    Some(value.as_bool().ok_or(format!("{name} is no boolean"))?);
+            }
+            "types" | "suffixes" => {
+                let names = names(value).ok_or(format!("{name} is no list of names"))?;
+                if name == "types" {
+                    made.types = Some(names);
+                } else {
+                    made.suffixes = Some(names);
+                }
+            }
+            other => {
+                return Err(format!(
+                    "has the option {other}, which this reader does not know"
+                ));
+            }
+        }
+    }
+    if unspeakable {
+        return Ok(Made::Unspeakable);
+    }
+    Ok(if parser_of(&made).is_ok() {
+        Made::Parser(made)
+    } else {
+        Made::Refused
+    })
+}
+
+fn names(value: &Value) -> Option<Vec<String>> {
+    let Value::Array(names) = value else {
+        return None;
+    };
+    names
+        .iter()
+        .map(|name| name.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The parser that the options make. Its lists are leaked, which a test of a short run may do, so
+/// that the parser is of `'static` lifetime and is passed about as a value.
+fn parser_of(options: &Options) -> Result<MediaTypeParser<'static>, ltr8_http::BuildError> {
+    let leak = |names: &Vec<String>| -> &'static [&'static str] {
+        let names: Vec<&'static str> = names
+            .iter()
+            .map(|name| &*Box::leak(name.clone().into_boxed_str()))
+            .collect();
+        Vec::leak(names)
+    };
+    let mut builder = MediaTypeParser::builder();
+    if let Some(min) = options.min_length {
+        builder = builder.min_length(min);
+    }
+    if let Some(max) = options.max_length {
+        builder = builder.max_length(max);
+    }
+    if let Some(allow) = options.allow_parameters {
+        builder = builder.allow_parameters(allow);
+    }
+    if let Some(types) = &options.types {
+        builder = builder.types(leak(types));
+    }
+    if let Some(suffixes) = &options.suffixes {
+        builder = builder.suffixes(leak(suffixes));
+    }
+    builder.build()
+}
+
+fn ask<T: AsRef<[u8]> + ?Sized>(parser: &MediaTypeParser<'_>, text: &T) -> Said {
+    said_of(parser.parse(text))
+}
+
+fn said_of(answer: Result<MediaType, MediaTypeError>) -> Said {
+    match answer {
+        Ok(media_type) => Said::Accepted(Shape {
+            type_: media_type.type_().to_owned(),
+            subtype: media_type.subtype().to_owned(),
+            parameters: media_type
+                .parameters()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            suffix: media_type.suffix().map(str::to_owned),
+        }),
+        Err(MediaTypeError::Syntax { reason, index, .. }) => Said::Reason(
+            match reason {
+                Reason::NoSlash => "NO_SLASH",
+                Reason::MediaRange => "MEDIA_RANGE",
+                Reason::TypeLength => "TYPE_LENGTH",
+                Reason::TypeCharacter => "TYPE_CHARACTER",
+                Reason::SubtypeLength => "SUBTYPE_LENGTH",
+                Reason::SubtypeCharacter => "SUBTYPE_CHARACTER",
+                Reason::TrailingWhitespace => "TRAILING_WHITESPACE",
+                Reason::Separator => "SEPARATOR",
+                Reason::ParameterName => "PARAMETER_NAME",
+                Reason::UnclosedQuote => "UNCLOSED_QUOTE",
+                Reason::QuotedPair => "QUOTED_PAIR",
+                Reason::QuotedCharacter => "QUOTED_CHARACTER",
+                Reason::NoValue => "NO_VALUE",
+                Reason::DuplicateParameter => "DUPLICATE_PARAMETER",
+                other => panic!("{other:?} is no reason of the suite"),
+            },
+            index,
+        ),
+        Err(MediaTypeError::Constraint { constraint, .. }) => {
+            Said::Constraint(constraint_name(constraint))
+        }
+        Err(other) => panic!("{other:?} is no refusal of the suite"),
+    }
+}
+
+fn constraint_name(constraint: Constraint) -> &'static str {
+    match constraint {
+        Constraint::MinLength => "min_length",
+        Constraint::MaxLength => "max_length",
+        Constraint::AllowParameters => "allow_parameters",
+        Constraint::Types => "types",
+        Constraint::Suffixes => "suffixes",
+        other => panic!("{other:?} is no option of the suite"),
+    }
+}
+
+/// A media type as the suite's `accepted` states it.
+fn shape(value: &Value) -> Result<Shape, String> {
+    let Value::Object(members) = value else {
+        return Err(format!("{value} is no media type"));
+    };
+    if let Some(unknown) = members
+        .keys()
+        .find(|key| !matches!(key.as_str(), "type" | "subtype" | "parameters" | "suffix"))
+    {
+        return Err(format!(
+            "states the member {unknown}, which the contract does not name"
+        ));
+    }
+    let text = |name: &str| -> Result<String, String> {
+        match members.get(name) {
+            Some(Value::String(text)) => Ok(text.clone()),
+            Some(other) => Err(format!("{name} is {other}, no string")),
+            None => Err(format!("states no {name}")),
+        }
+    };
+    let Some(Value::Object(parameters)) = members.get("parameters") else {
+        return Err("states no parameters, or they are no object".into());
+    };
+    let mut named = Vec::new();
+    for (name, value) in parameters {
+        match value {
+            Value::String(value) => named.push((name.clone(), value.clone())),
+            other => return Err(format!("the parameter {name} is {other}, no string")),
+        }
+    }
+    Ok(Shape {
+        type_: text("type")?,
+        subtype: text("subtype")?,
+        parameters: named,
+        suffix: members.get("suffix").map(|_| text("suffix")).transpose()?,
+    })
+}
+
+fn reason_named(name: &str) -> Result<&'static str, String> {
+    let known = [
+        "NO_SLASH",
+        "MEDIA_RANGE",
+        "TYPE_LENGTH",
+        "TYPE_CHARACTER",
+        "SUBTYPE_LENGTH",
+        "SUBTYPE_CHARACTER",
+        "TRAILING_WHITESPACE",
+        "SEPARATOR",
+        "PARAMETER_NAME",
+        "UNCLOSED_QUOTE",
+        "QUOTED_PAIR",
+        "QUOTED_CHARACTER",
+        "NO_VALUE",
+        "DUPLICATE_PARAMETER",
+    ];
+    known
+        .into_iter()
+        .find(|known| *known == name)
+        .ok_or(format!(
+            "has the reason {name}, which this reader does not know"
+        ))
+}
+
+fn constraint_named(name: &str) -> Result<&'static str, String> {
+    let known = [
+        "min_length",
+        "max_length",
+        "allow_parameters",
+        "types",
+        "suffixes",
+    ];
+    known
+        .into_iter()
+        .find(|known| *known == name)
+        .ok_or(format!(
+            "has the constraint {name}, which this reader does not know"
+        ))
+}

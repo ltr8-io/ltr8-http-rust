@@ -12,15 +12,16 @@ pub enum Reason {
     /// The text holds no `/`. It has no index.
     NoSlash,
     /// The type or the subtype is `*`, which is `Accept`'s pattern over media types and no name.
-    /// The index is the first `*`.
+    /// The index is the `*` that is the type, or else the one that is the subtype: `**/*` is
+    /// refused at 3.
     MediaRange,
-    /// The type is empty or longer than 127 characters. The index is 0.
+    /// The type is empty, of no octet, or longer than 127 characters. The index is 0.
     TypeLength,
     /// A character that a type may not hold where it stands. The index is that character's first
     /// byte.
     TypeCharacter,
-    /// The subtype is empty or longer than 127 characters. The index is its first byte, after the
-    /// `/`, which is the length of the text where the text ends there.
+    /// The subtype is empty, of no octet, or longer than 127 characters. The index is its first
+    /// byte, after the `/`, which is the length of the text where the text ends there.
     SubtypeLength,
     /// A character that a subtype may not hold where it stands. The index is that character's
     /// first byte.
@@ -71,8 +72,8 @@ pub enum Constraint {
 /// media type: [`MediaTypeParser::violation`](crate::MediaTypeParser::violation) judges one that
 /// the caller holds.
 ///
-/// Both variants are `#[non_exhaustive]`, so that a member can be added to either, and a program
-/// cannot make one:
+/// Both variants are `#[non_exhaustive]`, so that a member can be added to either, if it is
+/// `Copy`, as the type is, and a program cannot make one:
 ///
 /// ```compile_fail,E0639
 /// use ltr8_http::{MediaTypeError, Reason};

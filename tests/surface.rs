@@ -121,7 +121,17 @@ fn the_errors_and_their_enums_may_gain_a_member() {
         MediaTypeError::Constraint { .. } => panic!("a constraint"),
         _ => panic!("another refusal"),
     }
-    // The doctests of `MediaTypeError`, `Reason` and `BuildError` hold that none can be made.
+    // The doctests of `MediaTypeError` and `BuildError` hold that a program cannot make one. A
+    // `Reason` or a `Constraint` it can write, and the doctests do not say otherwise.
+}
+
+fn fused<T: std::iter::FusedIterator + ExactSizeIterator + DoubleEndedIterator>() {}
+
+/// The parameters of a media type are an iterator that stays done, knows its length and walks
+/// from either end.
+#[test]
+fn the_parameters_are_a_fused_exact_double_ended_iterator() {
+    fused::<Parameters<'static>>();
 }
 
 /// The library has no dependency and forbids unsafe code by a line of its own.

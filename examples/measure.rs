@@ -6,6 +6,10 @@
 //! - `many`, `one`, `quoted`, `escaped`: a text read. Many is distinct parameters of three letters
 //!   each, one is a single parameter whose value is the whole text, quoted is a quoted value of
 //!   letters, escaped is a quoted value of `\"` over and over.
+//! - `short`: the dearest text of its size for the search for a repeated name: every name of one
+//!   character and as many of two as fit, in descending order, so that each name is put in front of
+//!   all that stand before it. `fault-short`: the same, with a `/` at the last octet where a `;`
+//!   belongs.
 //! - `typical`: `text/html; charset=utf-8`, which is what most fields hold.
 //! - `valid-many`: the same as many, asked whether and nothing more.
 //! - `fault-quote`: the last of many parameters has a quoted value that is never closed, at the
@@ -39,6 +43,32 @@ fn many(octets: usize) -> String {
     text
 }
 
+/// Every name of one character, and as many of two as fill `octets`, in descending order, each
+/// with a one-letter value. The characters are the lower-case ones that a name may hold, so no two
+/// names are one without regard to case.
+fn short(octets: usize) -> String {
+    let alphabet: Vec<char> = "0123456789abcdefghijklmnopqrstuvwxyz!#$%&'*+-.^_`|~"
+        .chars()
+        .collect();
+    let mut names: Vec<String> = alphabet.iter().map(char::to_string).collect();
+    let mut two: Vec<String> = alphabet
+        .iter()
+        .flat_map(|a| alphabet.iter().map(move |b| format!("{a}{b}")))
+        .collect();
+    two.sort();
+    two.reverse();
+    let ones = 4 * names.len();
+    let fit = (octets.saturating_sub(3 + ones)) / 5;
+    names.extend(two.into_iter().take(fit));
+    names.sort();
+    names.reverse();
+    let mut text = String::from("a/b");
+    for name in names {
+        text.push_str(&format!(";{name}=v"));
+    }
+    text
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let [_, what, octets] = &args[..] else {
@@ -62,6 +92,20 @@ fn main() {
                     20,
                     || parser.is_valid(&text),
                     |a| format!("{a}"),
+                )
+            } else {
+                run(text.len(), 20, || parser.parse(&text), shown)
+            }
+        }
+        "short" | "fault-short" => {
+            let mut text = short(if what == "short" { octets } else { octets - 1 });
+            if what == "fault-short" {
+                text.push('/');
+                run(
+                    text.len(),
+                    20,
+                    || parser.parse(&text),
+                    |a| format!("{:?}", a.as_ref().expect_err("refused")),
                 )
             } else {
                 run(text.len(), 20, || parser.parse(&text), shown)

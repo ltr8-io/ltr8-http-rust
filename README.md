@@ -66,6 +66,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Lists made at run time
+
+A parser borrows its lists, so a list made while the program runs has to outlive the parser. Leak
+it once, at the start, and the parser lives as long as the program does:
+
+```rust
+use ltr8_http::MediaTypeParser;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The names come from a file or a flag. They are leaked once, and never freed.
+    let names: Vec<&'static str> = ["text", "image"]
+        .iter()
+        .map(|name| &*Box::leak(name.to_string().into_boxed_str()))
+        .collect();
+    let types: &'static [&'static str] = Box::leak(names.into_boxed_slice());
+    let parser: MediaTypeParser<'static> = MediaTypeParser::builder().types(types).build()?;
+    assert!(parser.is_valid("image/png"));
+    assert!(!parser.is_valid("audio/ogg"));
+    Ok(())
+}
+```
+
+A parser that borrows a list of a function cannot be kept past the function: it cannot be returned,
+stored in a `static` or sent to a thread that outlives it, and the compiler says so.
+
+### The media type of a refusal by an option
+
+A refusal by an option holds no media type, since a refusal holds nothing of the text. A program
+that wants the media type reads with no option, and asks the parser which option it breaks:
+
+```rust
+use ltr8_http::{Constraint, MediaType, MediaTypeParser};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parser = MediaTypeParser::builder().types(&["text"]).build()?;
+    assert!(parser.parse("image/png").is_err());
+    let media_type = MediaType::parse("image/png")?;
+    assert_eq!(parser.violation(&media_type), Some(Constraint::Types));
+    Ok(())
+}
+```
+
+`violation` judges `allow_parameters`, `types` and `suffixes`, which name a constraint on the
+value. The two lengths are of the text, and a media type has no length to judge.
+
 ## The public surface
 
 | Item | What it is |
@@ -121,17 +166,19 @@ more than the RFCs do, such as `char::is_alphanumeric`, which takes letters of e
 ## What it refuses
 
 A refusal is a `MediaTypeError`, with a reason and an index of bytes, or a constraint. The first
-fault from the left, in this order, is the one given: the `/`, a media range, the type by its
-length and then its characters, the subtype the same way, then the parameters, each wholly before
-the next.
+fault in this order is the one given: the `/`, a media range, the type by its length and then its
+characters, the subtype the same way, then the parameters from the left, each wholly before the
+next. A name that repeats an earlier one is found after its own value and before whatever follows
+it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` for
+`DuplicateParameter`. So `te xt/*` is refused for its range at 6, and not for its type at 2.
 
 | Reason | What is wrong | Index |
 |---|---|---|
 | `NoSlash` | the text holds no `/` | none |
-| `MediaRange` | the type or the subtype is `*` | the first `*` |
-| `TypeLength` | the type is empty or longer than 127 characters | 0 |
+| `MediaRange` | the type or the subtype is `*` | the `*` that is the type, or else the one that is the subtype |
+| `TypeLength` | the type is empty, of no octet, or longer than 127 characters | 0 |
 | `TypeCharacter` | a character a type may not hold where it stands | that character |
-| `SubtypeLength` | the subtype is empty or longer than 127 characters | the subtype's first |
+| `SubtypeLength` | the subtype is empty, of no octet, or longer than 127 characters | the subtype's first |
 | `SubtypeCharacter` | a character a subtype may not hold where it stands | that character |
 | `TrailingWhitespace` | spaces or tabs end the text after no `;` | the first of them |
 | `Separator` | a character other than `;` where a `;` or the end belongs | that character |
@@ -195,19 +242,25 @@ the best of five runs, with the answer checked before the clock starts and only 
 
 | Call | Text | Time |
 |---|---|---|
-| a read | `text/html; charset=utf-8`, 24 octets | 155 ns |
-| a read | 1,024 octets: 170 parameters of three letters | 11.6 µs |
-| a read | 8,192 octets: 1,364 parameters of three letters | 126 µs |
-| the dearest refusal | the same, with the fault at the last octet, in 1,024 octets | 10.1 to 10.4 µs |
-| the dearest refusal | the same, in 8,192 octets | 116 to 117 µs |
-| a refusal for the length | any size, over the limit | 3 ns |
+| a read | `text/html; charset=utf-8`, 24 octets | 133 to 149 ns |
+| a read | 1,024 octets: 170 parameters of three letters | 11.2 to 11.4 µs |
+| a read | 8,192 octets: 1,364 parameters of three letters | 122 to 123 µs |
+| a read, the dearest | 1,024 octets: 214 parameters of one and two characters, in descending order | 15.8 to 16.2 µs |
+| a read, the dearest | 8,192 octets: 1,648 such parameters | 197 to 198 µs |
+| a refusal | the three-letter text, the fault at the last octet, in 1,024 octets | 10.0 µs |
+| a refusal | the same, in 8,192 octets | 112 µs |
+| a refusal, the dearest | the short names in descending order, the fault at the last octet, in 1,024 octets | 14.4 µs |
+| a refusal, the dearest | the same, in 8,192 octets | 187 µs |
+| a refusal for the length | any size, over the limit | 4 ns |
 
-The work is linear in the length of the text, about 14 ns an octet where the text is all parameters
-and 2 ns where it is one long value. A refusal costs as much as a read of the text up to its fault,
-since the text is read once from the left. The one step that is not constant is the search for a
-repeated name, which halves among the names before it: at most 11 comparisons for each of 1,364
-names. A walk of the names took
-1.3 ms for the same text.
+The dearest text is the one that the search for a repeated name likes least. Each name is put in
+its place among those before it, which is found by halving, and then everything after that place
+moves up by one. Names of one and two characters are the shortest, so a text holds the most of them,
+and in descending order each goes to the front. At 8,192 octets the cost is 24 ns an octet, where
+the same text of three-letter names in ascending order costs 15 and one long value costs 2. The
+work does not grow in step with the length: from 1,024 octets to 8,192 the dearest text goes from
+16 to 24 ns an octet. Most of the cost of a refusal is the cost of the read up to the fault, since
+the text is read once from the left. A text of 8,192 octets is read in 0.2 ms or less.
 
 **Memory.** A value keeps its octets in two allocations: the type, the subtype, and each name and
 value, one after the other, and two bytes for where each ends. `text/html; charset=utf-8` keeps 20

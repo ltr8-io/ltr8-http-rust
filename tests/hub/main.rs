@@ -58,14 +58,14 @@ const FAMILIES: [(&str, usize); 16] = [
     ("choice-canonical-text", 32),
     ("choice-length-limit", 97),
     ("choice-obs-text", 64),
-    ("first-fault", 29),
+    ("first-fault", 39),
     ("host-patterns", 75),
     ("media-ranges", 24),
     ("module-tables", 49),
     ("names", 543),
     ("no-utf8", 274),
     ("options", 187),
-    ("parameters", 622),
+    ("parameters", 636),
     ("quoted", 280),
     ("restricted-names", 326),
     ("rfc-examples", 64),
@@ -73,7 +73,7 @@ const FAMILIES: [(&str, usize); 16] = [
 ];
 
 /// The formats and the cases of each.
-const FORMATS: [(&str, usize); 2] = [("media-type", 2782), ("restricted-name", 353)];
+const FORMATS: [(&str, usize); 2] = [("media-type", 2806), ("restricted-name", 353)];
 
 #[test]
 fn the_port_answers_every_case() {
@@ -120,7 +120,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (16, 3135, 3128, 7)
+        (16, 3159, 3152, 7)
     );
     // The README's table of capabilities is held to the cases that mark each, and a declaration
     // that marks no case, or a skip that none marks, is a failure.
@@ -233,6 +233,8 @@ fn a_case_of_a_name_with_an_option_or_a_reason_fails() {
     assert!(fault.contains("answers whether"), "{fault}");
     let fault = judge(&name(json!({}), accepted(json!("true"), None))).expect_err("a fault");
     assert!(fault.contains("no boolean"), "{fault}");
+    let fault = judge(&name(json!({}), accepted(json!(true), Some("text")))).expect_err("a fault");
+    assert!(fault.contains("a written text of a name"), "{fault}");
 }
 
 /// A member of an answer that the contract does not name is a fault, and not left unread.
@@ -605,6 +607,9 @@ fn judge_name(case: &Case) -> Result<Asking, String> {
     }
     let Answer::Accepted(Value::Bool(expected), None) = &case.answer else {
         return match &case.answer {
+            Answer::Accepted(Value::Bool(_), Some(_)) => {
+                Err("states a written text of a name, which has none".into())
+            }
             Answer::Accepted(other, _) => Err(format!("states {other}, which is no boolean")),
             _ => Err("states a refusal of a format that answers whether".into()),
         };

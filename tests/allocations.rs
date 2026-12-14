@@ -125,3 +125,12 @@ fn the_list_of_parameters_is_made_once_at_any_size() {
     assert_eq!(count.2, lists + kept + ends, "{count:?}");
     assert_eq!((count.0, count.1), (4, 0), "{count:?}");
 }
+
+#[test]
+fn semicolons_alone_make_lists_of_a_quarter() {
+    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let text = format!("a/b{}", ";".repeat(8189));
+    let (answer, count) = counted(|| parser.parse(&text));
+    answer.unwrap();
+    assert_eq!(count, (4, 0, 2047 * 12 + 2 + 4));
+}

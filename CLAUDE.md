@@ -58,12 +58,18 @@ touches.
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped. `LTR8_HUB_HTTP`
 names another checkout of the hub, so that the port is tested on a change to the suite before the
-pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it, by
-`conformance/tools/ltr8cases.py plant`, and fails unless the reader fails and names each one.
+pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it three times, and
+fails unless the reader fails and names each one: the hub's four (`conformance/tools/ltr8cases.py
+plant`), one wrong answer of each member the reader compares (`scripts/plant-answers.py`: the type,
+a suffix, a parameter's name, the first, a middle and the last parameter, a written text, a reason,
+a reason with no index, an index of text and of octets and one past the end, a constraint, an
+option, a name's verdict and one of octets), and a fault of layout in two files. The reader's own
+tests are in `tests/hub/main.rs`.
 
 **Time and memory are measured, and no test holds a clock.** `cargo build --release --example
 measure`, then `measure <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v` (Linux). The
-README's figures are from it. Run it again before the README's figures are changed.
+README's figures are from it, and the dearest text is `short`. Run it again before the README's
+figures are changed.
 
 `Cargo.lock` is committed, so that a dependency's new version breaks no build here. A change moves
 it. Those who use the library resolve their own.
@@ -133,9 +139,10 @@ Each is easy to break silently; the test that holds it is named.
 - **The length is judged first, from the length of the text alone**: a text past a limit, or short
   of one, is refused for that whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong`
   and the suite's `choice-length-limit`). The judging is given a number and no octet
-  (`the_length_is_judged_from_the_number_alone`, a unit test of `src/parser.rs`), and a text of
-  1 GiB of zeros that no read touches is refused for its length
-  (`a_text_of_any_size_is_refused_for_its_size_alone`).
+  (`the_length_is_judged_from_the_number_alone`, a unit test of `src/parser.rs`, which is the guard
+  for that), and a text of 1 GiB of zeros that no read touches is refused for its length
+  (`a_text_of_any_size_is_refused_for_its_size_alone`, which holds the verdict for a text of that
+  size and not that no octet was read).
 - **The default maximum is 1,024 octets and the upper bound 8,192**, each read at its size and one
   more, through every read (`a_media_type_of_1024_octets_is_read_and_one_more_is_refused`,
   `the_upper_bound_is_read_and_one_more_is_refused`). A range of a larger text is held to its own
@@ -156,7 +163,8 @@ Each is easy to break silently; the test that holds it is named.
   list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_parser`).
 - **The faults are met in the order of the contract**: the `/`, a media range, the type by length
   and then characters, the subtype the same, then each parameter wholly before the next, its value
-  before its name is found to repeat (the suite's `first-fault`, and
+  before its name is found to repeat, which is before whatever follows the value (the suite's
+  `first-fault`, and
   `random_texts_are_read_as_the_second_reading_reads_them`,
   `texts_that_repeat_a_name_are_read_as_the_second_reading_reads_them`,
   `every_short_text_is_read_as_the_second_reading_reads_it`).
@@ -199,8 +207,11 @@ Each is easy to break silently; the test that holds it is named.
   `a_build_refusal_says_why_and_a_parser_shows_its_options`).
 - **`Reason`, `Constraint` and `MediaTypeError` are `#[non_exhaustive]`**, and so are the two
   variants of `MediaTypeError`, which a `compile_fail` doctest on the type holds: a program cannot
-  make one. `BuildError`'s field is private, held by a `compile_fail` doctest
-  (`the_errors_and_their_enums_may_gain_a_member`).
+  make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`: the
+  last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_` arm
+  of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
+  `unreachable_patterns` errors where an enum is exhaustive. A member added to `MediaTypeError` has to be `Copy`, as the
+  type is. `BuildError`'s field is private, held by a `compile_fail` doctest.
 - **Every setter, `build` and the builder are `const`**, so a `static` holds a parser that uses
   every option (`a_parser_and_a_builder_can_be_constants`). Every public type but the media type is
   `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the

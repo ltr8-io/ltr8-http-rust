@@ -169,3 +169,36 @@ fn a_media_type_pads_as_a_string_does_and_debug_shows_its_parts() {
         "MediaType { type: \"a\", subtype: \"b\", parameters: {} }"
     );
 }
+
+#[test]
+fn a_repeat_is_found_however_far_and_in_any_order() {
+    let names: Vec<String> = (0..100).map(|n| format!("p{n:02}")).collect();
+    for reversed in [false, true] {
+        let mut names = names.clone();
+        if reversed {
+            names.reverse();
+        }
+        let text = names
+            .iter()
+            .fold(String::from("a/b"), |t, n| t + ";" + n + "=v");
+        for name in &names {
+            let again = format!("{text};{}=w", name.to_uppercase());
+            let error = format!("{:?}", MediaType::parse(&again).unwrap_err());
+            assert_eq!(
+                error,
+                format!(
+                    "Syntax {{ reason: DuplicateParameter, index: Some({}) }}",
+                    text.len() + 1
+                )
+            );
+        }
+    }
+}
+
+/// A precision cuts the written text, as it does a `String`, and a width pads it.
+#[test]
+fn a_precision_cuts_the_written_text_and_a_width_pads_it() {
+    assert_eq!(format!("{:.5}", read("a/b;c=d")), "a/b;c");
+    assert_eq!(format!("{:9}|", read("a/b")), "a/b      |");
+    assert_eq!(format!("{:>9.5}|", read("a/b;c=d")), "    a/b;c|");
+}

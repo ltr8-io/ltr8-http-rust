@@ -1,0 +1,327 @@
+use crate::error::{BuildError, Constraint, MediaTypeError};
+use crate::media_type::MediaType;
+use crate::read::{self, Fault, Scanned};
+
+/// 1,024 octets of UTF-8, the longest text that a read admits where no option says otherwise.
+const MAX_LENGTH: usize = 1024;
+/// 8,192 octets, the most that `max_length` may be: eight times the default.
+const UPPER_BOUND: usize = 8 * MAX_LENGTH;
+
+/// A reader of media types, whose options limit the length of the text and what is read.
+///
+/// Each option is unset until it is given. A parser holds its lists by reference, so it is `Copy`
+/// and a `static` can hold one that is made of lists that are constants.
+///
+/// | Option | Admits | Where it is not set |
+/// |---|---|---|
+/// | `min_length` | a text of at least this many octets of UTF-8, 0 or more | any length |
+/// | `max_length` | a text of at most this many octets, 1 to 8,192 | 1,024 |
+/// | `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
+/// | `types` | a type that is one of the names, compared without ASCII case | any type |
+/// | `suffixes` | a subtype that is one of the names or ends in `+` and one of them, compared without ASCII case | any subtype |
+///
+/// The length is the octets of the text as it is written, its whitespace and its quoting with it,
+/// and is judged before any octet is read: a text of a length the options refuse is refused for
+/// that, whatever else is wrong with it. The options on the media type are judged once the text is
+/// one, in the order of the table, and the first that is broken is named. A list is a set, so a
+/// name given twice, in one case or in two, admits what it would once.
+///
+/// Options make no parser where `types` or `suffixes` is empty, which would admit nothing, where
+/// `max_length` is 0 or above 8,192, where `min_length` is above `max_length`, set or by default,
+/// where `types` holds a name that is no `restricted-name`, or where `suffixes` holds one that is
+/// none or holds a `+`.
+///
+/// Two parsers are equal when they were made of the same options, a list being the same names in
+/// the same order. A `max_length` that is given as the default makes a parser that admits what one
+/// with none admits, and is not equal to it.
+///
+/// ```
+/// use ltr8_http::{MediaTypeParser, Constraint, MediaTypeError};
+///
+/// static JSON_ONLY: MediaTypeParser = match MediaTypeParser::builder()
+///     .allow_parameters(false)
+///     .suffixes(&["json"])
+///     .build()
+/// {
+///     Ok(parser) => parser,
+///     Err(_) => panic!("options that admit something"),
+/// };
+///
+/// assert!(JSON_ONLY.is_valid("application/ld+json"));
+/// assert!(matches!(
+///     JSON_ONLY.parse("application/xml"),
+///     Err(MediaTypeError::Constraint { constraint: Constraint::Suffixes, .. }),
+/// ));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MediaTypeParser<'a> {
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    allow_parameters: Option<bool>,
+    types: Option<&'a [&'a str]>,
+    suffixes: Option<&'a [&'a str]>,
+}
+
+/// The options of a [`MediaTypeParser`], set one at a time. A setter that is called twice keeps
+/// the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct MediaTypeParserBuilder<'a> {
+    parser: MediaTypeParser<'a>,
+}
+
+impl MediaTypeParser<'static> {
+    /// The parser with no option set: a text of at most 1,024 octets, and any media type. It is
+    /// what [`MediaType::parse`] reads with.
+    pub const ANY: Self = Self::new();
+}
+
+impl<'a> MediaTypeParser<'a> {
+    const fn new() -> Self {
+        Self {
+            min_length: None,
+            max_length: None,
+            allow_parameters: None,
+            types: None,
+            suffixes: None,
+        }
+    }
+
+    /// Begins a parser whose options are set one at a time.
+    pub const fn builder() -> MediaTypeParserBuilder<'a> {
+        MediaTypeParserBuilder {
+            parser: Self::new(),
+        }
+    }
+
+    /// Reads the text to a media type.
+    ///
+    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8. A range of
+    /// a larger text is read from a slice of it, and an index counts from the slice's start.
+    ///
+    /// # Errors
+    ///
+    /// The text is of a length that the options refuse, or it is no media type, or it is one that
+    /// the options refuse. The length is judged first, then the text in the order of
+    /// [`Reason`](crate::Reason), then the options on the media type.
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<MediaType, MediaTypeError> {
+        let text = text.as_ref();
+        let scanned = self.check(text)?;
+        Ok(MediaType::make(text, scanned))
+    }
+
+    /// Whether the text is one that [`parse`](Self::parse) reads.
+    #[must_use]
+    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
+        self.check(text.as_ref()).is_ok()
+    }
+
+    /// The option that a media type breaks, or none. It judges the three options on a media type
+    /// and not the length, which is a text's. A media type that [`parse`](Self::parse) of this
+    /// parser reads breaks none.
+    #[must_use]
+    pub fn violation(&self, media_type: &MediaType) -> Option<Constraint> {
+        self.judge(
+            media_type.type_().as_bytes(),
+            media_type.subtype().as_bytes(),
+            media_type.parameters().len(),
+        )
+    }
+
+    /// Judges the length, then the text, then the options on the media type it is.
+    fn check(&self, text: &[u8]) -> Result<Scanned, MediaTypeError> {
+        if let Some(constraint) = self.length_violation(text.len()) {
+            return Err(MediaTypeError::Constraint { constraint });
+        }
+        let scanned = read::scan(text).map_err(syntax)?;
+        match self.judge(
+            scanned.type_(text),
+            scanned.subtype(text),
+            scanned.params.len(),
+        ) {
+            Some(constraint) => Err(MediaTypeError::Constraint { constraint }),
+            None => Ok(scanned),
+        }
+    }
+
+    /// The option that a length breaks, `min_length` first. It is given the length and no octet
+    /// of the text, so a text of any size costs the same.
+    fn length_violation(&self, length: usize) -> Option<Constraint> {
+        let max = match self.max_length {
+            Some(max) => max,
+            None => MAX_LENGTH,
+        };
+        if self.min_length.is_some_and(|min| length < min) {
+            Some(Constraint::MinLength)
+        } else if length > max {
+            Some(Constraint::MaxLength)
+        } else {
+            None
+        }
+    }
+
+    /// The first of `allow_parameters`, `types` and `suffixes` that the parts break. The type and
+    /// the subtype are ASCII and may be in any case.
+    fn judge(&self, type_: &[u8], subtype: &[u8], parameters: usize) -> Option<Constraint> {
+        if self.allow_parameters == Some(false) && parameters > 0 {
+            return Some(Constraint::AllowParameters);
+        }
+        if let Some(types) = self.types {
+            if !types
+                .iter()
+                .any(|name| name.as_bytes().eq_ignore_ascii_case(type_))
+            {
+                return Some(Constraint::Types);
+            }
+        }
+        if let Some(suffixes) = self.suffixes {
+            if !suffixes
+                .iter()
+                .any(|name| ends_in(subtype, name.as_bytes()))
+            {
+                return Some(Constraint::Suffixes);
+            }
+        }
+        None
+    }
+}
+
+/// Whether the subtype is the name, or ends in `+` and the name, without regard to ASCII case.
+fn ends_in(subtype: &[u8], name: &[u8]) -> bool {
+    if subtype.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    match subtype.len().checked_sub(name.len() + 1) {
+        Some(plus) => subtype[plus] == b'+' && subtype[plus + 1..].eq_ignore_ascii_case(name),
+        None => false,
+    }
+}
+
+impl<'a> MediaTypeParserBuilder<'a> {
+    /// Admits a text of at least this many octets of UTF-8.
+    pub const fn min_length(mut self, octets: usize) -> Self {
+        self.parser.min_length = Some(octets);
+        self
+    }
+
+    /// Admits a text of at most this many octets of UTF-8, which is 1 to 8,192.
+    pub const fn max_length(mut self, octets: usize) -> Self {
+        self.parser.max_length = Some(octets);
+        self
+    }
+
+    /// Where `false`, admits a media type with no parameter alone.
+    pub const fn allow_parameters(mut self, allow: bool) -> Self {
+        self.parser.allow_parameters = Some(allow);
+        self
+    }
+
+    /// Admits a media type whose type is one of these names, compared without ASCII case.
+    pub const fn types(mut self, names: &'a [&'a str]) -> Self {
+        self.parser.types = Some(names);
+        self
+    }
+
+    /// Admits a media type whose subtype is one of these names, or ends in `+` and one of them,
+    /// compared without ASCII case.
+    pub const fn suffixes(mut self, names: &'a [&'a str]) -> Self {
+        self.parser.suffixes = Some(names);
+        self
+    }
+
+    /// Makes the parser.
+    ///
+    /// # Errors
+    ///
+    /// Options make no parser in the cases that [`MediaTypeParser`] lists. The error says which,
+    /// and names the first it finds, in this order: `max_length`, `min_length`, `types`,
+    /// `suffixes`.
+    pub const fn build(self) -> Result<MediaTypeParser<'a>, BuildError> {
+        let parser = self.parser;
+        let max = match parser.max_length {
+            Some(max) => max,
+            None => MAX_LENGTH,
+        };
+        if max == 0 {
+            return Err(BuildError("max_length is 0, which admits no text"));
+        }
+        if max > UPPER_BOUND {
+            return Err(BuildError("max_length is above 8192, the most there is"));
+        }
+        if let Some(min) = parser.min_length {
+            if min > max {
+                return Err(BuildError("min_length is above max_length"));
+            }
+        }
+        if let Some(names) = parser.types {
+            if names.is_empty() {
+                return Err(BuildError("types is empty, which admits no media type"));
+            }
+            let mut at = 0;
+            while at < names.len() {
+                if !read::is_restricted_name(names[at].as_bytes()) {
+                    return Err(BuildError("types holds a name that is no restricted-name"));
+                }
+                at += 1;
+            }
+        }
+        if let Some(names) = parser.suffixes {
+            if names.is_empty() {
+                return Err(BuildError("suffixes is empty, which admits no media type"));
+            }
+            let mut at = 0;
+            while at < names.len() {
+                let name = names[at].as_bytes();
+                if !read::is_restricted_name(name) {
+                    return Err(BuildError(
+                        "suffixes holds a name that is no restricted-name",
+                    ));
+                }
+                let mut plus = 0;
+                while plus < name.len() {
+                    if name[plus] == b'+' {
+                        return Err(BuildError("suffixes holds a name with a plus"));
+                    }
+                    plus += 1;
+                }
+                at += 1;
+            }
+        }
+        Ok(parser)
+    }
+}
+
+fn syntax((reason, index): Fault) -> MediaTypeError {
+    MediaTypeError::Syntax { reason, index }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The length is judged from a number alone: `length_violation` is given no octet, so no
+    /// option can depend on what the text holds, and a length that no memory holds is judged at
+    /// once.
+    #[test]
+    fn the_length_is_judged_from_the_number_alone() {
+        let parser = MediaTypeParser::builder().min_length(3).max_length(10);
+        let parser = parser.build().unwrap();
+        let table = [
+            (parser, 2, Some(Constraint::MinLength)),
+            (parser, 3, None),
+            (parser, 10, None),
+            (parser, 11, Some(Constraint::MaxLength)),
+            (parser, usize::MAX, Some(Constraint::MaxLength)),
+            (MediaTypeParser::ANY, 1024, None),
+            (MediaTypeParser::ANY, 1025, Some(Constraint::MaxLength)),
+            (
+                MediaTypeParser::ANY,
+                usize::MAX,
+                Some(Constraint::MaxLength),
+            ),
+        ];
+        for (parser, length, expected) in table {
+            assert_eq!(parser.length_violation(length), expected, "{length}");
+        }
+    }
+}

@@ -1,0 +1,355 @@
+//! The grammar: one pass over the octets of a text, in the order the hub's contract judges them.
+//! No octet is decoded. Each is judged alone, and a character that is more than one octet is
+//! refused at its first.
+
+use alloc::vec::Vec;
+
+use crate::error::Reason;
+
+/// A refusal: its reason, and its index where it has one.
+pub(crate) type Fault = (Reason, Option<usize>);
+
+/// The longest type or subtype, in characters, which RFC 6838 section 4.2 gives.
+pub(crate) const NAME_MAX: usize = 127;
+
+/// RFC 9110 section 5.6.2's `tchar`.
+pub(crate) const fn is_token_octet(octet: u8) -> bool {
+    octet.is_ascii_alphanumeric()
+        || matches!(
+            octet,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// RFC 6838 section 4.2's `restricted-name-chars`, which the first character of a name is a
+/// narrower set of.
+const fn is_name_octet(octet: u8) -> bool {
+    octet.is_ascii_alphanumeric()
+        || matches!(
+            octet,
+            b'!' | b'#' | b'$' | b'&' | b'-' | b'^' | b'_' | b'.' | b'+'
+        )
+}
+
+/// What a name is refused for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NameFault {
+    Length,
+    /// The octet's place in the name.
+    Character(usize),
+}
+
+/// Whether the octets are RFC 6838 section 4.2's `restricted-name`. Every octet of one is ASCII,
+/// so the length in characters is the length in octets.
+pub(crate) const fn is_restricted_name(name: &[u8]) -> bool {
+    if name.is_empty() || name.len() > NAME_MAX || !name[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    let mut at = 1;
+    while at < name.len() {
+        if !is_name_octet(name[at]) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Judges the octets as a `restricted-name`: the length first, then each octet from the left.
+///
+/// The name is empty where it holds no octet. The longest it may be counts characters, so that an
+/// octet from 0x80 to 0xBF, which only continues a character in UTF-8, counts nothing and every
+/// other octet counts one, whether or not the octets are UTF-8. A text of 127 letters and then
+/// 0xBF is of 127 characters and refused for its last octet, and 127 letters and then 0xFF are 128.
+/// An octet 0xBF alone is of no character and no empty name, and is refused for its octet.
+pub(crate) fn judge_name(name: &[u8]) -> Result<(), NameFault> {
+    let characters = name
+        .iter()
+        .filter(|octet| !(0x80..=0xBF).contains(*octet))
+        .count();
+    if name.is_empty() || characters > NAME_MAX {
+        return Err(NameFault::Length);
+    }
+    for (at, &octet) in name.iter().enumerate() {
+        let allowed = if at == 0 {
+            octet.is_ascii_alphanumeric()
+        } else {
+            is_name_octet(octet)
+        };
+        if !allowed {
+            return Err(NameFault::Character(at));
+        }
+    }
+    Ok(())
+}
+
+/// A parameter, as where its name and its value stand in the text. A position fits 16 bits, since
+/// a read judges the length of a text first and no option admits more than 8,192 octets.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Param {
+    pub name: (u16, u16),
+    /// The value without its quotes, where it was quoted.
+    pub value: (u16, u16),
+    /// Whether the value holds a `quoted-pair`, whose `\` is not part of the value.
+    pub escaped: bool,
+}
+
+impl Param {
+    pub fn name<'t>(&self, text: &'t [u8]) -> &'t [u8] {
+        &text[usize::from(self.name.0)..usize::from(self.name.1)]
+    }
+
+    pub fn value<'t>(&self, text: &'t [u8]) -> &'t [u8] {
+        &text[usize::from(self.value.0)..usize::from(self.value.1)]
+    }
+}
+
+/// What a text that is a media type is made of, as places in it.
+#[derive(Debug)]
+pub(crate) struct Scanned {
+    /// The `/`.
+    pub slash: usize,
+    /// Where the subtype ends: at a `;`, a space, a tab or the end of the text.
+    pub subtype_end: usize,
+    /// The parameters in the order of the text, none of them empty.
+    pub params: Vec<Param>,
+    /// The places in `params` of the parameters in ascending order of their lower case names.
+    pub order: Vec<u16>,
+}
+
+impl Scanned {
+    pub fn type_<'t>(&self, text: &'t [u8]) -> &'t [u8] {
+        &text[..self.slash]
+    }
+
+    pub fn subtype<'t>(&self, text: &'t [u8]) -> &'t [u8] {
+        &text[self.slash + 1..self.subtype_end]
+    }
+}
+
+/// Where a position is, as a `Param` holds it.
+fn place(at: usize) -> u16 {
+    debug_assert!(u16::try_from(at).is_ok());
+    at as u16
+}
+
+/// Orders two names as their lower case is ordered, which is how a media type orders its
+/// parameters.
+pub(crate) fn lower_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+    #[cfg(test)]
+    tests::COMPARISONS.with(|count| count.set(count.get() + 1));
+    a.iter()
+        .map(u8::to_ascii_lowercase)
+        .cmp(b.iter().map(u8::to_ascii_lowercase))
+}
+
+/// Reads the text, whose length the caller has judged to be at most 65,535 octets. The faults are
+/// found in this order: the `/`, a media range, the type, the subtype, then the parameters from the
+/// left, each one wholly before the next.
+pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {
+    assert!(
+        text.len() <= usize::from(u16::MAX),
+        "the length is judged before the text is read"
+    );
+    let slash = text
+        .iter()
+        .position(|&octet| octet == b'/')
+        .ok_or((Reason::NoSlash, None))?;
+    let subtype_start = slash + 1;
+    let subtype_end = text[subtype_start..]
+        .iter()
+        .position(|&octet| matches!(octet, b';' | b' ' | b'\t'))
+        .map_or(text.len(), |at| subtype_start + at);
+    if &text[..slash] == b"*" {
+        return Err((Reason::MediaRange, Some(0)));
+    }
+    if &text[subtype_start..subtype_end] == b"*" {
+        return Err((Reason::MediaRange, Some(subtype_start)));
+    }
+    match judge_name(&text[..slash]) {
+        Ok(()) => {}
+        Err(NameFault::Length) => return Err((Reason::TypeLength, Some(0))),
+        Err(NameFault::Character(at)) => return Err((Reason::TypeCharacter, Some(at))),
+    }
+    match judge_name(&text[subtype_start..subtype_end]) {
+        Ok(()) => {}
+        Err(NameFault::Length) => return Err((Reason::SubtypeLength, Some(subtype_start))),
+        Err(NameFault::Character(at)) => {
+            return Err((Reason::SubtypeCharacter, Some(subtype_start + at)));
+        }
+    }
+    let (params, order) = parameters(text, subtype_end)?;
+    Ok(Scanned {
+        slash,
+        subtype_end,
+        params,
+        order,
+    })
+}
+
+fn skip_whitespace(text: &[u8], mut at: usize) -> usize {
+    while at < text.len() && matches!(text[at], b' ' | b'\t') {
+        at += 1;
+    }
+    at
+}
+
+/// `*( OWS ";" OWS [ parameter ] )` from `at`, which is where the subtype ends.
+fn parameters(text: &[u8], mut at: usize) -> Result<(Vec<Param>, Vec<u16>), Fault> {
+    // A parameter is at least four octets, `;a=b`, and begins at a `;`. So no text holds more than
+    // either number, and the list is made once.
+    let semicolons = text[at..].iter().filter(|&&octet| octet == b';').count();
+    let most = semicolons.min((text.len() - at) / 4);
+    let mut params: Vec<Param> = Vec::with_capacity(most);
+    // The names so far, in order, so that a name is found among them by halving and the order of
+    // the value is made as the names are read.
+    let mut order: Vec<u16> = Vec::with_capacity(most);
+    loop {
+        let before = at;
+        at = skip_whitespace(text, at);
+        if at == text.len() {
+            return if at > before {
+                Err((Reason::TrailingWhitespace, Some(before)))
+            } else {
+                Ok((params, order))
+            };
+        }
+        if text[at] != b';' {
+            return Err((Reason::Separator, Some(at)));
+        }
+        at = skip_whitespace(text, at + 1);
+        if at == text.len() {
+            return Ok((params, order));
+        }
+        if text[at] == b';' {
+            continue;
+        }
+        let name_start = at;
+        while at < text.len() && is_token_octet(text[at]) {
+            at += 1;
+        }
+        let name_end = at;
+        if name_end == name_start || name_end == text.len() || text[name_end] != b'=' {
+            return Err((Reason::ParameterName, Some(name_end)));
+        }
+        at += 1;
+        if at == text.len() {
+            return Err((Reason::NoValue, Some(at)));
+        }
+        let (value, escaped) = if text[at] == b'"' {
+            let (end, escaped) = quoted(text, at)?;
+            let value = (place(at + 1), place(end - 1));
+            at = end;
+            (value, escaped)
+        } else {
+            let value_start = at;
+            while at < text.len() && is_token_octet(text[at]) {
+                at += 1;
+            }
+            if at == value_start {
+                return Err((Reason::NoValue, Some(at)));
+            }
+            ((place(value_start), place(at)), false)
+        };
+        let name = &text[name_start..name_end];
+        let found = order
+            .binary_search_by(|&earlier| lower_cmp(params[usize::from(earlier)].name(text), name));
+        let slot = match found {
+            Ok(_) => return Err((Reason::DuplicateParameter, Some(name_start))),
+            Err(slot) => slot,
+        };
+        order.insert(slot, place(params.len()));
+        params.push(Param {
+            name: (place(name_start), place(name_end)),
+            value,
+            escaped,
+        });
+    }
+}
+
+/// A quoted string whose `"` opens at `open`: the place after its closing `"`, and whether it holds
+/// a `quoted-pair`. The first fault from the left is the one given, so a string that is not closed
+/// and holds a character it may not is refused for that character.
+fn quoted(text: &[u8], open: usize) -> Result<(usize, bool), Fault> {
+    let mut at = open + 1;
+    let mut escaped = false;
+    loop {
+        let Some(&octet) = text.get(at) else {
+            return Err((Reason::UnclosedQuote, Some(open)));
+        };
+        match octet {
+            b'"' => return Ok((at + 1, escaped)),
+            b'\\' => match text.get(at + 1) {
+                Some(b'\t' | b' ' | b'!'..=b'~') => {
+                    escaped = true;
+                    at += 2;
+                }
+                _ => return Err((Reason::QuotedPair, Some(at))),
+            },
+            b'\t' | b' ' | b'!'..=b'~' => at += 1,
+            _ => return Err((Reason::QuotedCharacter, Some(at))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::String;
+    use core::cell::Cell;
+    use core::fmt::Write;
+
+    use super::*;
+
+    std::thread_local! {
+        /// The names compared by this thread, which only a test counts.
+        pub(super) static COMPARISONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A name is found among those before it by halving, so a text of the most parameters there
+    /// are compares each name with about as many names as the digits of the count of them, and
+    /// no name with every other. A clock would pass a quadratic search on a quick machine.
+    #[test]
+    fn a_repeated_name_is_found_by_halving_and_not_by_a_walk_of_the_names() {
+        let mut text = String::from("a/b");
+        for n in 0..1300 {
+            let letter = |k: usize| char::from(b'a' + (k % 26) as u8);
+            write!(
+                text,
+                ";{}{}{}=v",
+                letter(n / 676),
+                letter(n / 26),
+                letter(n)
+            )
+            .unwrap();
+        }
+        assert!(text.len() <= 8192);
+        COMPARISONS.with(|count| count.set(0));
+        let scanned = scan(text.as_bytes()).unwrap();
+        assert_eq!(scanned.params.len(), 1300);
+        let comparisons = COMPARISONS.with(Cell::get);
+        // Each of 1,300 names is compared at most 11 times, and 1,300 times 11 is 14,300. A walk
+        // would make 844,350.
+        assert!(comparisons <= 14_300, "{comparisons}");
+        assert!(comparisons >= 1_300, "{comparisons}");
+        // The order is the names' own.
+        let names: Vec<&[u8]> = scanned
+            .order
+            .iter()
+            .map(|&at| scanned.params[usize::from(at)].name(text.as_bytes()))
+            .collect();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+}

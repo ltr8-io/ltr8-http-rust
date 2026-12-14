@@ -1,0 +1,231 @@
+# ltr8-http — RFC 9110, RFC 6838 and RFC 6839 media types
+
+A Rust library that reads a media type, the value of a `Content-Type` field, strictly.
+
+`src/read.rs` judges a text in one pass over its octets, `src/media_type.rs` holds `MediaType`,
+`src/parser.rs` the parser, its options and the judging of a length, `src/error.rs` the refusals,
+and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+
+`README.md` is the account a consumer reads.
+
+This repository is the Rust port of the ltr8-http project, one library in several languages,
+managed from its hub, `../ltr8-http` ([ltr8-io/ltr8-http](https://github.com/ltr8-io/ltr8-http)).
+The hub holds what every port shares:
+
+- the issues, for every port: this repository takes none and keeps no list of outstanding work;
+- `conformance/` — the suite that says the ports agree;
+- `docs/surface.md` — each question's name in each language;
+- `docs/differences.md` — the differences that are deliberate;
+- `docs/releasing.md` — the rules every release keeps.
+
+Five rules are the project's:
+
+- **No port is the reference.** The RFCs are. Where two ports differ is settled by reading the RFC,
+  and never by what another port answers. What the hub does not answer is asked there.
+- **The value's type is the language's, where it has one.** Rust has no type for a media type, so
+  `MediaType` is a struct of the library's. A text is anything that gives its bytes. The library
+  judges every octet itself and never calls a host function that reads more than the RFCs do.
+- **A read refuses with a typed error** that carries a stable reason and an index, or the option
+  broken. They are the contract between ports; the message is this port's own. No read panics.
+- **A change starts from an issue at the hub**, which a commit and a pull request name as
+  `Refs ltr8-io/ltr8-http#N` and never close: an issue that names ports is closed at the hub, when
+  its fix is released in every port it names. No issue is opened here, and no pull request is taken
+  from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
+- **The version is the project's**, the same in every port. `Cargo.toml` holds `0.0.0` and
+  `publish = false` until the owner agrees one.
+
+## Build
+
+**This list is the CI job, in order** (`.github/workflows/ci.yml`).
+
+```bash
+./scripts/fetch-references.sh    # the hub's suite, at its pinned commit
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
+./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
+```
+
+CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
+toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
+toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
+test of `tests/limits.rs` that refuses a text of 1 GiB makes it of zero bytes, which no read
+touches.
+
+The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
+any other. **A suite that is not fetched fails the tests**, and is never skipped. `LTR8_HUB_HTTP`
+names another checkout of the hub, so that the port is tested on a change to the suite before the
+pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it three times, and
+fails unless the reader fails and names each one: the hub's four (`conformance/tools/ltr8cases.py
+plant`), one wrong answer of each member the reader compares (`scripts/plant-answers.py`: the type,
+a suffix, a parameter's name, the first, a middle and the last parameter, a written text, a reason,
+a reason with no index, an index of text and of octets and one past the end, a constraint, an
+option, a name's verdict and one of octets), and a fault of layout in two files. The reader's own
+tests are in `tests/hub/main.rs`.
+
+**Time and memory are measured, and no test holds a clock.** `cargo build --release --example
+measure`, then `measure <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v` (Linux). The
+README's figures are from it, and the dearest text is `short`. Run it again before the README's
+figures are changed.
+
+`Cargo.lock` is committed, so that a dependency's new version breaks no build here. A change moves
+it. Those who use the library resolve their own.
+
+## A change
+
+All work goes through a pull request: a branch off `main`, a pull request against `main`, and
+nothing committed to `main` directly. A commit to a branch waits for nothing. A pull request of code
+is reviewed by someone who did not write it. Whoever writes a change does not merge it.
+
+Before a pull request, run these and report the results:
+
+1. **The CI job, every step and in its order** (Build), on both versions of Rust. Count the tests
+   that ran, and the suite's cases.
+2. **A fix's test fails without the fix.** Undo the change in a copy, run the new test, watch it
+   fail.
+3. **Comments in every edited file say why, never what** (Conventions).
+4. **`README.md` and `CHANGELOG.md` say what the library now does**, where a caller can see the
+   change.
+5. **Each invariant below still names the test that holds it**, and each is broken once, in a copy,
+   to see that test fail.
+6. **A change to the surface** is a change to the hub's `docs/surface.md` too.
+
+A commit ends with `Refs ltr8-io/ltr8-http#N`, where the hub has an issue, then the co-author line.
+CI is matched to the head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+
+## Releasing
+
+A release waits for the owner's word, and publishing is the owner's own act. A published version is
+permanent. The steps are not written yet.
+
+## Conventions
+
+- No runtime dependency, and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is
+  tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no unsafe code in the library,
+  which `src/lib.rs` forbids by a line a test requires
+  (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies it elsewhere, and
+  `tests/allocations.rs` alone allows it, for an allocator that counts.
+- **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
+  "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
+  comment says what.
+- A behaviour is pinned by a test that asserts results exactly: the whole answer, not that it
+  contains or is shorter than.
+- No literal control, BOM, NEL, LS or PS character in source or tests: an escape.
+- Prose wraps at 100 columns, tables and URLs apart, in `CLAUDE.md`, `NOTICE` and the workflow too.
+  `rustfmt` wraps no comment, so the length of one is checked by hand.
+- Every public type has `Debug`, which `Cargo.toml`'s lint holds.
+- No octet is judged by a function of the host that reads more than the RFC: not `is_alphanumeric`,
+  not `to_lowercase`, not `char` methods. ASCII's own functions only.
+
+## Invariants
+
+Each is easy to break silently; the test that holds it is named.
+
+- **Every case of the hub's suite runs and passes, but the 7 of `lone_surrogates`**, which the port
+  declares it lacks: no `str` of Rust's holds a lone surrogate. The 310 of `octets` run too, since a
+  read takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by family, by format
+  and in all, and so is the README's table of capabilities, so a change of the pin changes them.
+  The 2 cases that state an option below 0 run as refusals of the options, since a `usize` cannot
+  hold one (`the_port_answers_every_case`). A case of an option that the reader does not know fails
+  (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is found
+  (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its text is a
+  fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not
+  fetched fails
+  (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
+  (`a_suite_of_another_version_is_refused_by_name`).
+- **The length is judged first, from the length of the text alone**: a text past a limit, or short
+  of one, is refused for that whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong`
+  and the suite's `choice-length-limit`). The judging is given a number and no octet
+  (`the_length_is_judged_from_the_number_alone`, a unit test of `src/parser.rs`, which is the guard
+  for that), and a text of 1 GiB of zeros that no read touches is refused for its length
+  (`a_text_of_any_size_is_refused_for_its_size_alone`, which holds the verdict for a text of that
+  size and not that no octet was read).
+- **The default maximum is 1,024 octets and the upper bound 8,192**, each read at its size and one
+  more, through every read (`a_media_type_of_1024_octets_is_read_and_one_more_is_refused`,
+  `the_upper_bound_is_read_and_one_more_is_refused`). A range of a larger text is held to its own
+  length (`a_range_is_held_to_its_own_length`).
+- **A text is counted as it is written**, whitespace and quoting with it, and a character as its
+  octets (the same tests, and `a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
+- **Options that are not allowed or admit nothing make no parser**, with the message that says
+  which, and options that admit something do (`options_that_admit_nothing_make_no_parser`,
+  `options_that_admit_something_make_a_parser`). A setter called twice keeps the second
+  (`an_option_given_twice_keeps_the_second`).
+- **The options on the media type are judged in the order `allow_parameters`, `types`,
+  `suffixes`**, after the text is read, and a value is judged by them and never by the length
+  (`the_options_on_the_media_type_are_judged_in_their_order`,
+  `a_value_is_judged_by_the_options_on_a_media_type_and_not_by_the_length`).
+  `types` and `suffixes` compare without ASCII case, and a suffix ends a subtype after a `+` alone
+  (`types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_plus`,
+  `allow_parameters_false_admits_a_media_type_with_no_parameter`). A list is a set, and a caller's
+  list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_parser`).
+- **The faults are met in the order of the contract**: the `/`, a media range, the type by length
+  and then characters, the subtype the same, then each parameter wholly before the next, its value
+  before its name is found to repeat, which is before whatever follows the value (the suite's
+  `first-fault`, and
+  `random_texts_are_read_as_the_second_reading_reads_them`,
+  `texts_that_repeat_a_name_are_read_as_the_second_reading_reads_them`,
+  `every_short_text_is_read_as_the_second_reading_reads_it`).
+- **Every octet is judged alone, in every place**, against the RFCs' tables written out in full
+  (`every_octet_is_judged_in_every_place_as_the_rfcs_judge_it`,
+  `every_octet_after_a_token_value_is_judged`,
+  `every_octet_in_a_quoted_string_and_after_a_backslash_is_judged`,
+  `a_backslash_at_the_end_is_a_pair_that_is_no_pair`,
+  `a_restricted_name_alone_is_judged_by_the_same_rows`).
+- **No octet is decoded.** An octet beyond ASCII is refused where it stands, whatever follows, and a
+  character at its first octet (`an_octet_beyond_ascii_is_refused_where_it_stands_whatever_follows`,
+  `octets_that_are_no_utf8_are_refused_by_every_entry_point_where_they_stand`, and the suite's
+  `no-utf8`). Every entry point is asked, alone and as a range of a larger text.
+- **The length of a name counts characters, an octet from 80 to BF counting nothing, and a name is
+  empty where it holds no octet** (`a_character_of_every_kind_counts_one_in_the_length_of_a_name`,
+  `bad_octets_alone_and_at_the_end_of_a_name_of_127_characters`,
+  `names_about_the_limit_are_read_as_the_second_reading_reads_them`).
+- **The parameters are in ascending order of their lower case names, no name twice**, and are found
+  by name in any case (`the_parameters_are_ordered_by_their_lower_case`,
+  `a_parameter_is_found_among_many`, `a_media_type_is_made_of_its_parts_in_lower_case`).
+- **A repeated name is found by halving**, so that no name is compared with every other
+  (`a_repeated_name_is_found_by_halving_and_not_by_a_walk_of_the_names`, a unit test of
+  `src/read.rs` that counts comparisons).
+- **Only the value of `charset` is folded** (`only_the_charset_value_is_folded`).
+- **The suffix is the text after the last `+`, possibly empty**
+  (`the_suffix_is_the_text_after_the_last_plus`).
+- **The canonical text reads back as the same media type, is written the same, and is never longer
+  than the text it came from**; a value is a token where it is one and a quoted string where it is
+  not (`the_canonical_text_quotes_what_is_no_token`, the suite's `choice-canonical-text`, and
+  `random_texts_are_read_as_the_second_reading_reads_them`).
+- **Two media types are equal where their type, subtype and parameters are**, with one hash
+  (`two_media_types_are_equal_where_their_parts_are`). `Display` pads as a `String` does
+  (`a_media_type_pads_as_a_string_does_and_debug_shows_its_parts`).
+- **Every read agrees with a second reading**, which knows no line of the library: a recogniser of
+  the ABNF and a machine of states, over every short text and random ones with faults at once
+  (`tests/second_reading.rs`, all six tests).
+- **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
+  compared whole (`a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text`,
+  `a_refusal_holds_nothing_of_the_text`, `a_refusal_of_an_option_names_the_option`,
+  `a_build_refusal_says_why_and_a_parser_shows_its_options`).
+- **`Reason`, `Constraint` and `MediaTypeError` are `#[non_exhaustive]`**, and so are the two
+  variants of `MediaTypeError`, which a `compile_fail` doctest on the type holds: a program cannot
+  make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`: the
+  last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_` arm
+  of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
+  `unreachable_patterns` errors where an enum is exhaustive. A member added to `MediaTypeError` has to be `Copy`, as the
+  type is. `BuildError`'s field is private, held by a `compile_fail` doctest.
+- **Every setter, `build` and the builder are `const`**, so a `static` holds a parser that uses
+  every option (`a_parser_and_a_builder_can_be_constants`). Every public type but the media type is
+  `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the
+  media type is `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
+  (`a_media_type_is_a_value_of_a_type_of_its_own`).
+- **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
+  (`the_types_are_send_sync_unwind_safe_and_debug`), a refusal has no `source`
+  (`a_refusal_is_one_error_with_no_source`), and a read gives the library's one error and does not
+  wrap it (`a_read_gives_the_media_type_or_the_error_itself`).
+- **The library has no dependency** (`the_library_has_no_dependency`), and needs no standard
+  library: CI builds for `thumbv7m-none-eabi`.
+- **A read makes two lists and a value in four allocations, none grown, a text with no `;` two, and
+  `is_valid` of a text with no parameter none** (`tests/allocations.rs`, a counting allocator,
+  whose test of the bytes holds the README's figure of memory).
+- **The suite's reader refuses what the contract says it must fail**: an option of a name,
+  a reason where a format answers whether, and an unknown member of an answer
+  (`a_case_of_a_name_with_an_option_or_a_reason_fails`, `an_unknown_member_of_an_answer_fails`).

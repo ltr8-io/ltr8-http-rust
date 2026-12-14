@@ -94,15 +94,17 @@ stored in a `static` or sent to a thread that outlives it, and the compiler says
 ### The media type of a refusal by an option
 
 A refusal by an option holds no media type, since a refusal holds nothing of the text. A program
-that wants the media type reads with no option, and asks the parser which option it breaks:
+that wants the media type reads the text with no option on the media type, and with the same
+`max_length` where the parser raises it, and asks the parser which option it breaks:
 
 ```rust
-use ltr8_http::{Constraint, MediaType, MediaTypeParser};
+use ltr8_http::{Constraint, MediaTypeParser};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let parser = MediaTypeParser::builder().types(&["text"]).build()?;
-    assert!(parser.parse("image/png").is_err());
-    let media_type = MediaType::parse("image/png")?;
+    let parser = MediaTypeParser::builder().max_length(4096).types(&["text"]).build()?;
+    let text = format!("image/png;a={}", "b".repeat(2000));
+    assert!(parser.parse(&text).is_err());
+    let media_type = MediaTypeParser::builder().max_length(4096).build()?.parse(&text)?;
     assert_eq!(parser.violation(&media_type), Some(Constraint::Types));
     Ok(())
 }

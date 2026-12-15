@@ -158,8 +158,8 @@ pub(crate) fn lower_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
 }
 
 /// Reads the text, whose length the caller has judged to be at most 8,192 code points, which are
-/// at most 32,768 octets. A media type is ASCII, so the read stops at the first octet beyond it,
-/// and no parameter begins past octet 8,192. The faults are
+/// at most 32,768 octets. A media type is ASCII, so a parameter begins only after octets that the
+/// read has accepted, each one code point, and none begins past octet 8,192. The faults are
 /// found in this order: the `/`, a media range, the type, the subtype, then the parameters from the
 /// left, each one wholly before the next.
 pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {

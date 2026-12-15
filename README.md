@@ -250,39 +250,63 @@ the best of five runs, with the answer checked before the clock starts and only 
 
 | Call | Text | Time |
 |---|---|---|
-| a read | `text/html; charset=utf-8`, 24 octets | 133 to 149 ns |
-| a read | 1,024 octets: 170 parameters of three letters | 11.2 to 11.4 µs |
-| a read | 8,192 octets: 1,364 parameters of three letters | 122 to 123 µs |
-| a read, the dearest | 1,024 octets: 214 parameters of one and two characters, in descending order | 15.8 to 16.2 µs |
-| a read, the dearest | 8,192 octets: 1,648 such parameters | 197 to 198 µs |
-| a refusal | the three-letter text, the fault at the last octet, in 1,024 octets | 10.0 µs |
-| a refusal | the same, in 8,192 octets | 112 µs |
-| a refusal, the dearest | the short names in descending order, the fault at the last octet, in 1,024 octets | 14.4 µs |
-| a refusal, the dearest | the same, in 8,192 octets | 187 µs |
-| a refusal for the length | any size, over the limit | 4 ns |
+| a read | `text/html; charset=utf-8`, 24 octets | 135 to 150 ns |
+| a read | 1,024 octets: 170 parameters of three letters | 11.6 µs |
+| a read | 8,192 octets: 1,364 parameters of three letters | 128 to 129 µs |
+| a read, the dearest | 1,024 octets: 214 parameters of one and two characters, in descending order | 15.3 to 16.1 µs |
+| a read, the dearest | 8,192 octets: 1,648 such parameters | 201 to 203 µs |
+| a refusal | the three-letter text, the fault at the last octet, in 1,024 octets | 10.0 to 10.4 µs |
+| a refusal | the same, in 8,192 octets | 117 µs |
+| a refusal, the dearest | the short names in descending order, the fault at the last octet, in 1,024 octets | 14.8 to 14.9 µs |
+| a refusal, the dearest | the same, in 8,192 octets | 195 µs |
+| a refusal for the length | 1,025 characters of ASCII, 1,024 the limit | 0.86 µs |
+| a refusal for the length | 8,193 characters of ASCII, 8,192 the limit | 6.7 µs |
+| a refusal for the length | 1,025 characters of two octets | 1.0 µs |
+| a refusal for the length | 8,193 characters of two octets | 7.6 µs |
+| a refusal for the length | 1,025 characters of three octets | 1.7 µs |
+| a refusal for the length | 8,193 characters of three octets | 11.4 µs |
+| a refusal for the length, settled by its octets | more than four times the limit in octets, of any size | 3 ns |
+| a refusal for the form, after a count of all the limit | 1,024 characters of four octets, with no `/` | 2.8 µs |
+| a refusal for the form, after a count of all the limit | 8,192 characters of four octets, with no `/` | 20 µs |
+| a refusal for the form, after a count of all the limit | 8,192 characters of three octets, with no `/` | 18 µs |
+| a refusal for the form, after a count of all the limit | 8,192 characters of four octets, in a quoted value | 15 µs |
 
 The dearest text is the one that the search for a repeated name likes least. Each name is put in
 its place among those before it, which is found by halving, and then everything after that place
 moves up by one. Names of one and two characters are the shortest, so a text holds the most of them,
-and in descending order each goes to the front. At 8,192 octets the cost is 24 ns an octet, where
-the same text of three-letter names in ascending order costs 15 and one long value costs 2. The
+and in descending order each goes to the front. At 8,192 octets the cost is 25 ns an octet, where
+the same text of three-letter names in ascending order costs 16 and one long value costs 2 to 3. The
 work does not grow in step with the length: from 1,024 octets to 8,192 the dearest text goes from
-16 to 24 ns an octet. Most of the cost of a refusal is the cost of the read up to the fault, since
+15 to 25 ns an octet. Most of the cost of a refusal is the cost of the read up to the fault, since
 the text is read once from the left. A text of 8,192 octets is read in 0.2 ms or less.
+
+A text is counted before it is read, and the count is part of every row above: 0.8 µs for 1,024
+octets of ASCII and 6.7 µs for 8,192. A refusal for the length is that count, to one code point
+past the limit, and then no more, so it costs by the width of the characters: from 0.9 µs for
+ASCII to 11.4 µs for characters of three octets, at the upper bound. It is not read at all where
+its octets settle the answer, which a text of more than four times the limit in octets does: 3 ns,
+of any size. The dearest refusal for the length is not one for the length but for the form: a
+text of the limit's code points, in characters of four octets, is counted whole and then refused,
+20 µs at 8,192 code points, which is 32,768 octets.
 
 **Memory.** A value keeps its octets in two allocations: the type, the subtype, and each name and
 value, one after the other, and two bytes for where each ends. `text/html; charset=utf-8` keeps 20
 octets and 8, and the struct is 32 bytes. The 1,364 parameters of an 8,192-octet text keep about
 10.9 KB. A read holds two lists beside them while it reads, of 10 and 2 bytes for as many
 parameters as the text has `;`, at most a quarter of its octets, and gives them back: 12 bytes
-times 1,364 is 16 KB. A text that is refused makes those lists and no more. A test counts every
-allocation.
+times 1,364 is 16 KB. A text that is refused makes those lists and no more. A text of 8,192 code
+points may be of 32,768 octets, so a quarter of its octets is more than a quarter of 8,192: the
+lists of a text of 4,679 `;` and 3,510 characters of four octets reach 56 KB, which is refused
+at the first of those characters, against the 24.5 KB that a text of 8,192 octets could make
+before the limit counted code points. A test counts every allocation, and holds that ceiling
+(`a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 
 ## Requirements
 
-Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`. Its one
-dependency is `ltr8-unicode-units` 1.0, of the ltr8 family and with none of its own, which a test
-checks. It is not published, and has no version.
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`, and so does its one
+dependency, `ltr8-unicode-units` 1.0, which declares `extern crate alloc` with no feature to leave
+it out: a target with no allocator builds neither. That dependency is of the ltr8 family and has
+none of its own, which a test checks. It is not published, and has no version.
 
 ## Building
 

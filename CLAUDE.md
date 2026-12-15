@@ -68,8 +68,10 @@ tests are in `tests/hub/main.rs`.
 
 **Time and memory are measured, and no test holds a clock.** `cargo build --release --example
 measure`, then `measure <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v` (Linux). The
-README's figures are from it, and the dearest text is `short`. Run it again before the README's
-figures are changed.
+README's figures are from it, and the dearest read is `short`. A refusal for the length is by the
+width of the characters, `length-ascii` to `length-4`, and the dearest refusal is
+`fault-4-no-slash`, a text of the limit's code points in characters of four octets. Run it again
+before the README's figures are changed.
 
 `Cargo.lock` is committed, so that a dependency's new version breaks no build here. A change moves
 it. Those who use the library resolve their own.
@@ -105,7 +107,9 @@ permanent. The steps are not written yet.
 
 - One runtime dependency, `ltr8-unicode-units` 1.0, of the family, which the family's rule allows,
   and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is tested, as the units crate
-  is at 1.0.0 (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no unsafe code in the
+  is at 1.0.0 (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, which the units crate needs
+  too, since it declares `extern crate alloc` with no feature to leave it out
+  (ltr8-io/ltr8-unicode-units#30), and no unsafe code in the
   library, which `src/lib.rs` forbids by a line a test requires
   (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies it elsewhere, and
   `tests/allocations.rs` alone allows it, for an allocator that counts.
@@ -144,8 +148,9 @@ Each is easy to break silently; the test that holds it is named.
   than four times the limit in octets (`the_length_is_counted_in_code_points`, a unit test of
   `src/parser.rs`, and `a_text_of_any_size_is_refused_for_its_size_alone`, a text of 1 GiB of
   zeros, which holds the verdict for a text of that size and not that no octet was read). A text of
-  at most 8,192 code points is of at most 32,768 octets, and the read stops at the first octet
-  beyond ASCII, so no parameter begins past 8,192 and the 16-bit places hold
+  at most 8,192 code points is of at most 32,768 octets, but a parameter begins only after octets
+  that the read has accepted, which are ASCII and one code point each, so none begins past 8,192
+  and the 16-bit places hold
   (`a_length_counts_code_points_and_not_octets`).
 - **The default maximum is 1,024 code points and the upper bound 8,192**, each read at its size and
   one more, through every read (`a_media_type_of_1024_octets_is_read_and_one_more_is_refused`,
@@ -235,7 +240,9 @@ Each is easy to break silently; the test that holds it is named.
   builds for `thumbv7m-none-eabi`.
 - **A read makes two lists and a value in four allocations, none grown, a text with no `;` two, and
   `is_valid` of a text with no parameter none** (`tests/allocations.rs`, a counting allocator,
-  whose test of the bytes holds the README's figure of memory).
+  whose test of the bytes holds the README's figure of memory, and the ceiling of 56 KB for a text
+  of 8,192 code points that is of 32,768 octets,
+  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 - **The suite's reader refuses what the contract says it must fail**: an option of a name,
   a reason where a format answers whether, and an unknown member of an answer
   (`a_case_of_a_name_with_an_option_or_a_reason_fails`, `an_unknown_member_of_an_answer_fails`).

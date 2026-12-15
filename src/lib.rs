@@ -10,7 +10,8 @@
 //!
 //! A text is anything that gives its bytes, a `str` or octets, and an index counts bytes. A limit
 //! on its length counts code points. The library's one dependency is `ltr8-unicode-units`, which
-//! counts them.
+//! counts them. The library needs `alloc`, and so does that dependency, which has no feature to
+//! leave it out.
 //!
 //! ```
 //! use ltr8_http::MediaType;

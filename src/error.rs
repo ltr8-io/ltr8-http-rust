@@ -139,8 +139,8 @@ impl fmt::Display for MediaTypeError {
                 }
             }
             Self::Constraint { constraint } => f.write_str(match constraint {
-                Constraint::MinLength => "the text is shorter than min_length",
-                Constraint::MaxLength => "the text is longer than max_length",
+                Constraint::MinLength => "the text is shorter than min_length code points",
+                Constraint::MaxLength => "the text is longer than max_length code points",
                 Constraint::AllowParameters => {
                     "the media type has a parameter, which allow_parameters refuses"
                 }

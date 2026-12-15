@@ -134,3 +134,36 @@ fn semicolons_alone_make_lists_of_a_quarter() {
     answer.unwrap();
     assert_eq!(count, (4, 0, 2047 * 12 + 2 + 4));
 }
+
+/// A text of 8,192 code points may be of 32,768 octets, and the lists are made for a quarter of its
+/// octets or as many as it has `;`, the fewer. The most is a text of `;` and then characters of four
+/// octets, where the two are alike: 4,679 `;` and 3,510 characters. The lists are 12 octets for
+/// each, about 56 KB, and the text is refused at the first character beyond ASCII. A text of 8,192
+/// octets made 24.5 KB at most.
+#[test]
+fn a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most() {
+    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let mut most = 0;
+    for semicolons in [4000, 4600, 4678, 4679, 4700, 5000] {
+        // The code points are 8,192 where they can be, and the rest of the text is of four octets.
+        let characters = 8192 - 3 - semicolons;
+        let text = format!(
+            "a/b{}{}",
+            ";".repeat(semicolons),
+            "\u{1f600}".repeat(characters)
+        );
+        let (answer, count) = counted(|| parser.parse(&text));
+        let error = answer.unwrap_err();
+        assert_eq!(
+            format!("{error:?}"),
+            format!(
+                "Syntax {{ reason: ParameterName, index: Some({}) }}",
+                3 + semicolons
+            )
+        );
+        assert_eq!((count.0, count.1), (2, 0), "{semicolons}: {count:?}");
+        most = most.max(count.2);
+    }
+    assert_eq!(most, 4679 * 12);
+    assert!(most < 57_000);
+}

@@ -2,7 +2,7 @@
 //! reading, but it holds nothing of the text, and a test that compared less would let a refused
 //! octet into it.
 
-use ltr8_http::{MediaType, MediaTypeParser};
+use ltr8_http::{MediaType, MediaTypeError, MediaTypeParser};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`. The text starts
 /// with a character beyond ASCII where the grammar admits one before it, so that no index is 0 by
@@ -127,14 +127,20 @@ fn a_refusal_holds_nothing_of_the_text() {
 fn a_refusal_of_an_option_names_the_option() {
     let longer = MediaTypeParser::builder().max_length(3).build().unwrap();
     let shorter = MediaTypeParser::builder().min_length(50).build().unwrap();
-    let refusal = longer.parse("\u{e9}\u{e9}").unwrap_err();
-    assert_eq!(refusal.to_string(), "the text is longer than max_length");
+    let refusal = longer.parse("\u{e9}\u{e9}\u{e9}\u{e9}").unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        "the text is longer than max_length code points"
+    );
     assert_eq!(
         format!("{refusal:?}"),
         "Constraint { constraint: MaxLength }"
     );
     let refusal = shorter.parse("a/b").unwrap_err();
-    assert_eq!(refusal.to_string(), "the text is shorter than min_length");
+    assert_eq!(
+        refusal.to_string(),
+        "the text is shorter than min_length code points"
+    );
     assert_eq!(
         format!("{refusal:?}"),
         "Constraint { constraint: MinLength }"
@@ -195,5 +201,77 @@ fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
         format!("{:?}", MediaTypeParser::ANY),
         "MediaTypeParser { min_length: None, max_length: None, allow_parameters: None, \
          types: None, suffixes: None }"
+    );
+}
+
+/// No path of a refusal shows any of the text: not a character, not the name of one by its code
+/// point, not an octet written out. Each reason and each constraint is reached through the read of a
+/// `str`, of a `String`, of octets, of a range of a larger text and of a parser, over texts that
+/// hold a marker and a character beyond ASCII, and what the error shows by each of its formats holds
+/// neither, and has no cause.
+#[test]
+fn no_path_of_a_refusal_shows_the_text() {
+    use std::error::Error;
+
+    let texts: [&[u8]; 14] = [
+        "SECRETx".as_bytes(),
+        "SECRETx/*".as_bytes(),
+        "/SECRETx".as_bytes(),
+        "SECRETx\u{e9}/b".as_bytes(),
+        "SECRETx/".as_bytes(),
+        "SECRETx/b\u{e9}".as_bytes(),
+        "SECRETx/b \t".as_bytes(),
+        "SECRETx/b c".as_bytes(),
+        "SECRETx/b;c".as_bytes(),
+        "SECRETx/b;c=\"d".as_bytes(),
+        b"SECRETx/b;c=\"\\\x01\"",
+        "SECRETx/b;c=\"\u{e9}\"".as_bytes(),
+        "SECRETx/b;c=;".as_bytes(),
+        "SECRETx/b;c=1;C=2".as_bytes(),
+    ];
+    let long = format!("SECRETx/{}", "\u{e9}".repeat(1100));
+    let ill_formed = b"SECRETx/\xE2\x82\xFF;a=\xC3";
+    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let options = MediaTypeParser::builder()
+        .min_length(40)
+        .types(&["image"])
+        .suffixes(&["json"])
+        .allow_parameters(false)
+        .build()
+        .unwrap();
+    let mut refusals = Vec::new();
+    for text in texts.iter().copied().chain([long.as_bytes(), ill_formed]) {
+        let larger = [b"\xE2\x82".as_slice(), text, b"\xFF"].concat();
+        refusals.push(MediaType::parse(text).unwrap_err());
+        refusals.push(MediaType::parse(&larger[2..2 + text.len()]).unwrap_err());
+        refusals.push(parser.parse(text).unwrap_err());
+        refusals.push(options.parse(text).unwrap_err());
+        if let Ok(text) = std::str::from_utf8(text) {
+            refusals.push(MediaType::parse(text).unwrap_err());
+            refusals.push(MediaType::parse(&text.to_owned()).unwrap_err());
+            refusals.push(text.parse::<MediaType>().unwrap_err());
+        }
+    }
+    for text in ["SECRETx/b", "image/SECRETx", "image/a+json;SECRETx=\u{e9}"] {
+        refusals.push(options.parse(text).unwrap_err());
+    }
+    let mut constraints = 0;
+    for refusal in &refusals {
+        for shown in [
+            refusal.to_string(),
+            format!("{refusal:?}"),
+            format!("{refusal:#?}"),
+        ] {
+            for held in ["SECRET", "\u{e9}", "U+", "\\u{", "\\x", "\u{fffd}"] {
+                assert!(!shown.contains(held), "{refusal:?} shows {held:?}: {shown}");
+            }
+        }
+        assert!(refusal.source().is_none(), "{refusal:?} has a cause");
+        constraints += usize::from(matches!(refusal, MediaTypeError::Constraint { .. }));
+    }
+    assert_eq!(
+        (refusals.len(), constraints),
+        (112, 24),
+        "refusals and constraints"
     );
 }

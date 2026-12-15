@@ -18,6 +18,12 @@
 //!   octet; `fault-octet`: the last octet is one that no UTF-8 holds.
 //! - `size-zero`: `octets` bytes of zero, more than the default limit, refused for their size
 //!   alone. They are never touched.
+//! - `length-ascii`, `length-2`, `length-3`, `length-4`: a text of `octets` code points and one more,
+//!   of characters of one, two, three or four octets, refused for its length. A text of four-octet
+//!   characters is of more than four times the limit in octets, so its octets settle the answer.
+//! - `fault-4-no-slash`, `fault-3-no-slash`, `fault-4-quote`: a text of exactly `octets` code points
+//!   of characters of four or three octets, which the count reads whole and the read then refuses
+//!   for its form: no `/`, or a four-octet character in a quoted value.
 
 use std::env;
 use std::hint::black_box;
@@ -143,6 +149,34 @@ fn main() {
             run(
                 text.len(),
                 20,
+                || parser.parse(&text),
+                |a| format!("{:?}", a.as_ref().expect_err("refused")),
+            )
+        }
+        "length-ascii" | "length-2" | "length-3" | "length-4" => {
+            let unit = match what.as_str() {
+                "length-ascii" => "a",
+                "length-2" => "\u{e9}",
+                "length-3" => "\u{20ac}",
+                _ => "\u{1f600}",
+            };
+            let text = unit.repeat(octets + 1);
+            run(
+                text.len(),
+                2_000,
+                || parser.parse(&text),
+                |a| format!("{:?}", a.as_ref().expect_err("refused")),
+            )
+        }
+        "fault-4-no-slash" | "fault-3-no-slash" | "fault-4-quote" => {
+            let text = match what.as_str() {
+                "fault-4-no-slash" => "\u{1f600}".repeat(octets),
+                "fault-3-no-slash" => "\u{20ac}".repeat(octets),
+                _ => format!("a/b;x=\"{}", "\u{1f600}".repeat(octets - 7)),
+            };
+            run(
+                text.len(),
+                200,
                 || parser.parse(&text),
                 |a| format!("{:?}", a.as_ref().expect_err("refused")),
             )

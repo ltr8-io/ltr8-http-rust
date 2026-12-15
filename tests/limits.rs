@@ -1,4 +1,4 @@
-//! The length limits at their sizes: 1,024 octets of UTF-8 by default and 8,192 at the upper bound,
+//! The length limits at their sizes: 1,024 code points by default and 8,192 at the upper bound,
 //! each and one more, through every read, and a text of any size. The suite holds these texts too.
 
 use std::fmt::Write;
@@ -66,20 +66,91 @@ fn a_media_type_of_1024_octets_is_read_and_one_more_is_refused() {
     // Trailing whitespace is refused for what it is, and not for its length, at the limit.
     let error = MediaType::parse(&format!("{spaces} ")).unwrap_err();
     assert_eq!(syntax(&error), (Reason::TrailingWhitespace, Some(10)));
-    // Four octets a character, and a character beyond the Basic Multilingual Plane, are refused for
-    // their length where it is past the limit, and for their form where it is not.
-    let faces = format!("text/plain;a=\"{}\"", "\u{1F600}".repeat(252));
-    assert!(faces.len() > 1000 && faces.len() <= 1024, "{}", faces.len());
+    // Four octets a character, and a character beyond the Basic Multilingual Plane, are one code
+    // point: 1,024 of them are read as far as their form, and 1,025 are refused for their length.
+    let faces = format!("text/plain;a=\"{}\"", "\u{1F600}".repeat(1009));
+    assert_eq!(faces.chars().count(), 1024);
+    assert!(faces.len() > 4000, "{}", faces.len());
     assert_eq!(
         syntax(&MediaType::parse(&faces).unwrap_err()),
         (Reason::QuotedCharacter, Some(14))
     );
-    let more = format!("{faces};a=b");
-    assert!(more.len() > 1024);
+    let more = format!("{faces};");
+    assert_eq!(more.chars().count(), 1025);
     assert_eq!(
         constraint(&MediaType::parse(&more).unwrap_err()),
         Constraint::MaxLength
     );
+}
+
+/// A text is counted in code points, whatever the octets of each: a character of one to four octets
+/// and each maximal subpart of an ill-formed sequence, of one to three octets, are one. At each
+/// limit, one under and one over, in a quoted value, where each unit but a letter is refused for its
+/// form and the text is read as far as it.
+#[test]
+fn a_length_counts_code_points_and_not_octets() {
+    let head = b"text/plain;a=\"";
+    let units: [(&str, &[u8]); 7] = [
+        ("one octet", b"a"),
+        ("two octets", "\u{e9}".as_bytes()),
+        ("three octets", "\u{20ac}".as_bytes()),
+        ("four octets", "\u{1f600}".as_bytes()),
+        ("a truncated lead, one subpart", &[0xE2, 0x82]),
+        ("a continuation alone, one subpart", &[0xBF]),
+        (
+            "a surrogate's encoding, three subparts",
+            &[0xED, 0xA0, 0x80],
+        ),
+    ];
+    for limit in [1024usize, 8192] {
+        let parser = MediaTypeParser::builder()
+            .max_length(limit)
+            .build()
+            .unwrap();
+        for (name, unit) in units {
+            let width = if unit == [0xED, 0xA0, 0x80] { 3 } else { 1 };
+            // The units that fit: the most whole ones that the limit holds.
+            let fits = (limit - head.len()) / width;
+            let text = |units: usize| [head.as_slice(), &unit.repeat(units)].concat();
+            let (at, under, over) = (text(fits), text(fits - 1), text(fits + 1));
+            let points = head.len() + fits * width;
+            assert!(points <= limit && points + width > limit);
+            let want = if unit == b"a" {
+                (Reason::UnclosedQuote, Some(13))
+            } else {
+                (Reason::QuotedCharacter, Some(head.len()))
+            };
+            for fits in [&at, &under] {
+                assert_eq!(
+                    syntax(&parser.parse(fits).unwrap_err()),
+                    want,
+                    "{name}, {limit}"
+                );
+                assert!(!parser.is_valid(fits));
+            }
+            assert_eq!(
+                constraint(&parser.parse(&over).unwrap_err()),
+                Constraint::MaxLength,
+                "{name}, {limit}"
+            );
+            // The least counts the same way.
+            let least = MediaTypeParser::builder()
+                .min_length(points)
+                .max_length(limit)
+                .build()
+                .unwrap();
+            assert_eq!(
+                constraint(&least.parse(&under).unwrap_err()),
+                Constraint::MinLength,
+                "{name}, {limit}"
+            );
+            assert_eq!(
+                syntax(&least.parse(&at).unwrap_err()),
+                want,
+                "{name}, {limit}"
+            );
+        }
+    }
 }
 
 /// A parser at its upper bound reads the text of that length, and refuses one more.
@@ -122,14 +193,18 @@ fn a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read() {
         );
         assert!(!parser.is_valid(short));
     }
-    // A character counts its octets: five of two are ten, and are refused for what they are.
-    let accents = "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}";
-    assert_eq!(accents.chars().count(), 5);
+    // A character is one code point, of however many octets: ten of two are refused for what they
+    // are, and five, which are ten octets, are short.
+    let accents = "\u{e9}".repeat(10);
     assert_eq!(
-        syntax(&parser.parse(accents).unwrap_err()),
+        syntax(&parser.parse(&accents).unwrap_err()),
         (Reason::NoSlash, None)
     );
-    let short = MediaTypeParser::builder().min_length(6).build().unwrap();
+    assert_eq!(
+        constraint(&parser.parse(&accents[..10]).unwrap_err()),
+        Constraint::MinLength
+    );
+    let short = MediaTypeParser::builder().min_length(3).build().unwrap();
     assert_eq!(
         constraint(&short.parse("\u{e9}\u{e9}").unwrap_err()),
         Constraint::MinLength
@@ -160,8 +235,12 @@ fn the_length_is_refused_whatever_else_is_wrong() {
         Constraint::MinLength
     );
     assert_eq!(
-        constraint(&parser.parse("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}").unwrap_err()),
+        constraint(&parser.parse(&"\u{e9}".repeat(9)).unwrap_err()),
         Constraint::MaxLength
+    );
+    assert_eq!(
+        syntax(&parser.parse(&"\u{e9}".repeat(5)).unwrap_err()),
+        (Reason::NoSlash, None)
     );
     // Within the length, the syntax comes before the options on the media type.
     assert_eq!(

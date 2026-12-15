@@ -1,3 +1,5 @@
+use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
+
 use crate::error::{BuildError, Constraint, MediaTypeError};
 use crate::media_type::MediaType;
 use crate::read::{self, Fault, Scanned};
@@ -130,7 +132,7 @@ impl<'a> MediaTypeParser<'a> {
 
     /// Judges the length, then the text, then the options on the media type it is.
     fn check(&self, text: &[u8]) -> Result<Scanned, MediaTypeError> {
-        if let Some(constraint) = self.length_violation(text.len()) {
+        if let Some(constraint) = self.length_violation(text) {
             return Err(MediaTypeError::Constraint { constraint });
         }
         let scanned = read::scan(text).map_err(syntax)?;
@@ -144,16 +146,21 @@ impl<'a> MediaTypeParser<'a> {
         }
     }
 
-    /// The option that a length breaks, `min_length` first. It is given the length and no octet
-    /// of the text, so a text of any size costs the same.
-    fn length_violation(&self, length: usize) -> Option<Constraint> {
+    /// The option that a length breaks, `min_length` first. The length is the text's code points,
+    /// each ill-formed subpart of UTF-8 one, as ltr8-unicode-units counts them. A text that its
+    /// octets settle is not read: one of more than four times the maximum in octets, or of fewer
+    /// octets than the least.
+    fn length_violation(&self, text: &[u8]) -> Option<Constraint> {
         let max = match self.max_length {
             Some(max) => max,
             None => MAX_LENGTH,
         };
-        if self.min_length.is_some_and(|min| length < min) {
+        if self
+            .min_length
+            .is_some_and(|min| is_shorter_than_code_points_bytes(text, min))
+        {
             Some(Constraint::MinLength)
-        } else if length > max {
+        } else if is_longer_than_code_points_bytes(text, max) {
             Some(Constraint::MaxLength)
         } else {
             None
@@ -299,29 +306,65 @@ fn syntax((reason, index): Fault) -> MediaTypeError {
 mod tests {
     use super::*;
 
-    /// The length is judged from a number alone: `length_violation` is given no octet, so no
-    /// option can depend on what the text holds, and a length that no memory holds is judged at
-    /// once.
+    /// The length is the text's code points, each ill-formed subpart of UTF-8 one, at the limit, one
+    /// under and one over, for characters of one to four octets and for a subpart of each length.
     #[test]
-    fn the_length_is_judged_from_the_number_alone() {
+    fn the_length_is_counted_in_code_points() {
         let parser = MediaTypeParser::builder().min_length(3).max_length(10);
         let parser = parser.build().unwrap();
-        let table = [
-            (parser, 2, Some(Constraint::MinLength)),
-            (parser, 3, None),
-            (parser, 10, None),
-            (parser, 11, Some(Constraint::MaxLength)),
-            (parser, usize::MAX, Some(Constraint::MaxLength)),
-            (MediaTypeParser::ANY, 1024, None),
-            (MediaTypeParser::ANY, 1025, Some(Constraint::MaxLength)),
+        let units: [&[u8]; 6] = [
+            b"a",
+            "\u{e9}".as_bytes(),
+            "\u{20ac}".as_bytes(),
+            "\u{1f600}".as_bytes(),
+            // One maximal subpart each: a lead truncated, a continuation alone, and a surrogate's
+            // encoding, which is three, so that one is not here.
+            &[0xE2, 0x82],
+            &[0xBF],
+        ];
+        for unit in units {
+            let of = |count: usize| unit.repeat(count);
+            assert_eq!(parser.length_violation(&of(2)), Some(Constraint::MinLength));
+            assert_eq!(parser.length_violation(&of(3)), None);
+            assert_eq!(parser.length_violation(&of(10)), None);
+            assert_eq!(
+                parser.length_violation(&of(11)),
+                Some(Constraint::MaxLength)
+            );
+        }
+        // A surrogate's encoding is three octets and three subparts.
+        let surrogate = [0xED, 0xA0, 0x80];
+        assert_eq!(parser.length_violation(&surrogate.repeat(3)), None);
+        assert_eq!(
+            parser.length_violation(&surrogate.repeat(4)),
+            Some(Constraint::MaxLength)
+        );
+        assert_eq!(parser.length_violation(&surrogate), None);
+        // The octets settle some: fewer than the least, and more than four times the greatest.
+        assert_eq!(parser.length_violation(b""), Some(Constraint::MinLength));
+        assert_eq!(
+            parser.length_violation(&[b'a'; 41]),
+            Some(Constraint::MaxLength)
+        );
+        assert_eq!(
+            parser.length_violation(&[0xF0, 0x9F, 0x98, 0x80].repeat(10)),
+            None
+        );
+        for (parser, text, expected) in [
+            (MediaTypeParser::ANY, "a".repeat(1024), None),
             (
                 MediaTypeParser::ANY,
-                usize::MAX,
+                "a".repeat(1025),
                 Some(Constraint::MaxLength),
             ),
-        ];
-        for (parser, length, expected) in table {
-            assert_eq!(parser.length_violation(length), expected, "{length}");
+            (MediaTypeParser::ANY, "\u{1f600}".repeat(1024), None),
+            (
+                MediaTypeParser::ANY,
+                "\u{1f600}".repeat(1025),
+                Some(Constraint::MaxLength),
+            ),
+        ] {
+            assert_eq!(parser.length_violation(text.as_bytes()), expected);
         }
     }
 }

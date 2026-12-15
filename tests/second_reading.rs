@@ -160,10 +160,35 @@ enum State {
     Escape(usize),
 }
 
-/// The characters of a type or a subtype, as the contract counts them when the octets are no UTF-8:
-/// an octet from 80 to BF counts nothing and any other counts one.
+/// The code points of octets, as the contract counts them when they are no UTF-8: each well-formed
+/// character is one, and each maximal subpart of an ill-formed sequence is one (Unicode section
+/// 3.9, Table 3-7). Written here from the table, with no help from the library or the host's decoder.
 fn characters(octets: &[u8]) -> usize {
-    octets.iter().filter(|&&octet| octet & 0xC0 != 0x80).count()
+    let mut count = 0;
+    let mut at = 0;
+    while at < octets.len() {
+        // The ranges of the octets that follow the lead, in order, as low and high ends.
+        let follows: &[(u8, u8)] = match octets[at] {
+            0xC2..=0xDF => &[(0x80, 0xBF)],
+            0xE0 => &[(0xA0, 0xBF), (0x80, 0xBF)],
+            0xE1..=0xEC | 0xEE | 0xEF => &[(0x80, 0xBF), (0x80, 0xBF)],
+            0xED => &[(0x80, 0x9F), (0x80, 0xBF)],
+            0xF0 => &[(0x90, 0xBF), (0x80, 0xBF), (0x80, 0xBF)],
+            0xF1..=0xF3 => &[(0x80, 0xBF), (0x80, 0xBF), (0x80, 0xBF)],
+            0xF4 => &[(0x80, 0x8F), (0x80, 0xBF), (0x80, 0xBF)],
+            _ => &[],
+        };
+        at += 1;
+        for &(low, high) in follows {
+            if at < octets.len() && (low..=high).contains(&octets[at]) {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        count += 1;
+    }
+    count
 }
 
 fn name_refusal(octets: &[u8], length: Reason, character: Reason, base: usize) -> Option<Refusal> {
@@ -816,10 +841,10 @@ fn judged(
     types: Option<&[&str]>,
     suffixes: Option<&[&str]>,
 ) -> Judged {
-    if min.is_some_and(|min| text.len() < min) {
+    if min.is_some_and(|min| characters(text) < min) {
         return Err(Err(Constraint::MinLength));
     }
-    if text.len() > max.unwrap_or(1024) {
+    if characters(text) > max.unwrap_or(1024) {
         return Err(Err(Constraint::MaxLength));
     }
     let value = second_read(text).map_err(Ok)?;

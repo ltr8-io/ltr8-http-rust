@@ -45,7 +45,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
-./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
 ./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
@@ -68,8 +68,10 @@ tests are in `tests/hub/main.rs`.
 
 **Time and memory are measured, and no test holds a clock.** `cargo build --release --example
 measure`, then `measure <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v` (Linux). The
-README's figures are from it, and the dearest text is `short`. Run it again before the README's
-figures are changed.
+README's figures are from it, and the dearest read is `short`. A refusal for the length is by the
+width of the characters, `length-ascii` to `length-4`, and the dearest refusal is
+`fault-4-no-slash`, a text of the limit's code points in characters of four octets. Run it again
+before the README's figures are changed.
 
 `Cargo.lock` is committed, so that a dependency's new version breaks no build here. A change moves
 it. Those who use the library resolve their own.
@@ -103,9 +105,12 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- No runtime dependency, and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is
-  tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no unsafe code in the library,
-  which `src/lib.rs` forbids by a line a test requires
+- One runtime dependency, `ltr8-unicode-units` 1.0, of the family, which the family's rule allows,
+  and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is tested, as the units crate
+  is at 1.0.0 (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, which the units crate needs
+  too, since it declares `extern crate alloc` with no feature to leave it out
+  (ltr8-io/ltr8-unicode-units#30), and no unsafe code in the
+  library, which `src/lib.rs` forbids by a line a test requires
   (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies it elsewhere, and
   `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
@@ -136,19 +141,25 @@ Each is easy to break silently; the test that holds it is named.
   fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
-- **The length is judged first, from the length of the text alone**: a text past a limit, or short
-  of one, is refused for that whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong`
-  and the suite's `choice-length-limit`). The judging is given a number and no octet
-  (`the_length_is_judged_from_the_number_alone`, a unit test of `src/parser.rs`, which is the guard
-  for that), and a text of 1 GiB of zeros that no read touches is refused for its length
-  (`a_text_of_any_size_is_refused_for_its_size_alone`, which holds the verdict for a text of that
-  size and not that no octet was read).
-- **The default maximum is 1,024 octets and the upper bound 8,192**, each read at its size and one
-  more, through every read (`a_media_type_of_1024_octets_is_read_and_one_more_is_refused`,
+- **The length is judged first**: a text past a limit, or short of one, is refused for that
+  whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong` and the suite's
+  `choice-length-limit`). It counts code points, each ill-formed subpart of UTF-8 one, by
+  ltr8-unicode-units, which reads no more of the text than the answer needs: none of one of more
+  than four times the limit in octets (`the_length_is_counted_in_code_points`, a unit test of
+  `src/parser.rs`, and `a_text_of_any_size_is_refused_for_its_size_alone`, a text of 1 GiB of
+  zeros, which holds the verdict for a text of that size and not that no octet was read). A text of
+  at most 8,192 code points is of at most 32,768 octets, but a parameter begins only after octets
+  that the read has accepted, which are ASCII and one code point each, so none begins past 8,192
+  and the 16-bit places hold
+  (`a_length_counts_code_points_and_not_octets`).
+- **The default maximum is 1,024 code points and the upper bound 8,192**, each read at its size and
+  one more, through every read (`a_media_type_of_1024_octets_is_read_and_one_more_is_refused`,
   `the_upper_bound_is_read_and_one_more_is_refused`). A range of a larger text is held to its own
   length (`a_range_is_held_to_its_own_length`).
-- **A text is counted as it is written**, whitespace and quoting with it, and a character as its
-  octets (the same tests, and `a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
+- **A text is counted as it is written**, whitespace and quoting with it, and a character, or an
+  ill-formed subpart, as one (`a_length_counts_code_points_and_not_octets`, with a character of
+  each width and a subpart of each length, at each limit and one either side, and
+  `a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
 - **Options that are not allowed or admit nothing make no parser**, with the message that says
   which, and options that admit something do (`options_that_admit_nothing_make_no_parser`,
   `options_that_admit_something_make_a_parser`). A setter called twice keeps the second
@@ -178,8 +189,9 @@ Each is easy to break silently; the test that holds it is named.
   character at its first octet (`an_octet_beyond_ascii_is_refused_where_it_stands_whatever_follows`,
   `octets_that_are_no_utf8_are_refused_by_every_entry_point_where_they_stand`, and the suite's
   `no-utf8`). Every entry point is asked, alone and as a range of a larger text.
-- **The length of a name counts characters, an octet from 80 to BF counting nothing, and a name is
-  empty where it holds no octet** (`a_character_of_every_kind_counts_one_in_the_length_of_a_name`,
+- **The length of a name counts code points, each maximal subpart of ill-formed octets one, and a
+  name is empty where it holds no octet**
+  (`a_character_of_every_kind_counts_one_in_the_length_of_a_name`,
   `bad_octets_alone_and_at_the_end_of_a_name_of_127_characters`,
   `names_about_the_limit_are_read_as_the_second_reading_reads_them`).
 - **The parameters are in ascending order of their lower case names, no name twice**, and are found
@@ -204,6 +216,8 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
   compared whole (`a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text`,
   `a_refusal_holds_nothing_of_the_text`, `a_refusal_of_an_option_names_the_option`,
+  `no_path_of_a_refusal_shows_the_text`, which reaches each reason and constraint by every read and
+  looks for no character, no code point's name and no octet written out, and for a cause,
   `a_build_refusal_says_why_and_a_parser_shows_its_options`).
 - **`Reason`, `Constraint` and `MediaTypeError` are `#[non_exhaustive]`**, and so are the two
   variants of `MediaTypeError`, which a `compile_fail` doctest on the type holds: a program cannot
@@ -221,11 +235,14 @@ Each is easy to break silently; the test that holds it is named.
   (`the_types_are_send_sync_unwind_safe_and_debug`), a refusal has no `source`
   (`a_refusal_is_one_error_with_no_source`), and a read gives the library's one error and does not
   wrap it (`a_read_gives_the_media_type_or_the_error_itself`).
-- **The library has no dependency** (`the_library_has_no_dependency`), and needs no standard
-  library: CI builds for `thumbv7m-none-eabi`.
+- **The library has one dependency, `ltr8-unicode-units`, of the family and with none of its own**
+  (`the_library_has_one_dependency_and_it_is_of_the_family`), and needs no standard library: CI
+  builds for `thumbv7m-none-eabi`.
 - **A read makes two lists and a value in four allocations, none grown, a text with no `;` two, and
   `is_valid` of a text with no parameter none** (`tests/allocations.rs`, a counting allocator,
-  whose test of the bytes holds the README's figure of memory).
+  whose test of the bytes holds the README's figure of memory, and the ceiling of 56 KB for a text
+  of 8,192 code points that is of 32,768 octets,
+  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 - **The suite's reader refuses what the contract says it must fail**: an option of a name,
   a reason where a format answers whether, and an unknown member of an answer
   (`a_case_of_a_name_with_an_option_or_a_reason_fails`, `an_unknown_member_of_an_answer_fails`).

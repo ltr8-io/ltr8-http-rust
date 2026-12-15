@@ -132,8 +132,8 @@ that answers nothing where it refuses: `MediaType::parse(text).ok()` is it.
 
 `MediaType` is a type of the library's own, since Rust has no type for a media type, and it holds
 its parts in two allocations. `MediaTypeParser` borrows its lists, so it is `Copy`, and a `static`
-can hold one. `MediaTypeError`, `Reason` and `Constraint` may gain a member, and so a `match` on
-one has an arm for the rest.
+can hold one. A minor version may add a reason or a constraint; a caller that matches every one
+keeps a default arm.
 
 ## What is read
 

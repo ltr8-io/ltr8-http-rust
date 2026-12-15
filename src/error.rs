@@ -3,6 +3,8 @@ use core::fmt;
 
 /// Why a text is refused as no media type.
 ///
+/// A minor version may add a reason; a caller that matches every reason keeps a default arm.
+///
 /// A reason and its index name the same place in every port of the project. Here the index counts
 /// bytes. The order of the variants is the order in which a media type is judged: the `/`, a media
 /// range, the type, the subtype, then the parameters from the left.
@@ -51,6 +53,8 @@ pub enum Reason {
 }
 
 /// The option that a text or a media type breaks.
+///
+/// A minor version may add a constraint; a caller that matches every one keeps a default arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Constraint {

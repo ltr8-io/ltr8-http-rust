@@ -280,14 +280,16 @@ work does not grow in step with the length: from 1,024 octets to 8,192 the deare
 15 to 25 ns an octet. Most of the cost of a refusal is the cost of the read up to the fault, since
 the text is read once from the left. A text of 8,192 octets is read in 0.2 ms or less.
 
-A text is counted before it is read, and the count is part of every row above: 0.8 µs for 1,024
-octets of ASCII and 6.7 µs for 8,192. A refusal for the length is that count, to one code point
-past the limit, and then no more, so it costs by the width of the characters: from 0.9 µs for
-ASCII to 11.4 µs for characters of three octets, at the upper bound. It is not read at all where
+A text of no more octets than the limit is not counted, since it cannot hold more code points than
+it has octets, and every media type that is read is ASCII, so no read row above holds a count. A
+text one octet past the limit is counted, which costs 0.8 µs for 1,024 octets of ASCII and 6.7 µs
+for 8,192: what the refusal of such a text costs. A refusal for the length is that count, to one
+code point past the limit, and then no more, so it costs by the width of the characters: from 0.9 µs
+for ASCII to 11.4 µs for characters of three octets, at the upper bound. It is not read at all where
 its octets settle the answer, which a text of more than four times the limit in octets does: 3 ns,
-of any size. The dearest refusal for the length is not one for the length but for the form: a
-text of the limit's code points, in characters of four octets, is counted whole and then refused,
-20 µs at 8,192 code points, which is 32,768 octets.
+of any size. The dearest refusal for the length is not one for the length but for the form: a text
+of the limit's code points, in characters of four octets, is counted whole and then refused, 20 µs
+at 8,192 code points, which is 32,768 octets.
 
 **Memory.** A value keeps its octets in two allocations: the type, the subtype, and each name and
 value, one after the other, and two bytes for where each ends. `text/html; charset=utf-8` keeps 20

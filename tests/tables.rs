@@ -288,7 +288,7 @@ fn a_restricted_name_alone_is_judged_by_the_same_rows() {
 }
 
 /// The length of a name counts characters: every `char` is one, whichever its leading octet, and
-/// an octet from 80 to BF that continues nothing is none.
+/// an octet that is no UTF-8 where it stands is one, as each maximal subpart is.
 #[test]
 fn a_character_of_every_kind_counts_one_in_the_length_of_a_name() {
     let letters = |n: usize| "a".repeat(n);
@@ -313,18 +313,19 @@ fn a_character_of_every_kind_counts_one_in_the_length_of_a_name() {
             Some((Reason::SubtypeLength, Some(2)))
         );
     }
-    // A continuation octet counts nothing, and the other octets of a text that is no UTF-8 one.
+    // Each octet that is no UTF-8 where it stands is one maximal subpart, a code point: 127 letters
+    // and one are 128, and 126 letters and one are 127, refused for the octet.
     for octet in 0x80..=0xFFu8 {
-        let text = [letters(127).as_bytes(), &[octet]].concat();
-        let text = [text.as_slice(), b"/b"].concat();
-        let wanted = if octet <= 0xBF {
-            (Reason::TypeCharacter, 127)
-        } else {
-            (Reason::TypeLength, 0)
-        };
+        let text = [letters(127).as_bytes(), &[octet], b"/b"].concat();
         assert_eq!(
             refusal(&text),
-            Some((wanted.0, Some(wanted.1))),
+            Some((Reason::TypeLength, Some(0))),
+            "{octet:#04X}"
+        );
+        let text = [letters(126).as_bytes(), &[octet], b"/b"].concat();
+        assert_eq!(
+            refusal(&text),
+            Some((Reason::TypeCharacter, Some(126))),
             "{octet:#04X}"
         );
     }

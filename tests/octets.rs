@@ -70,7 +70,7 @@ fn octets_that_are_no_utf8_are_refused_by_every_entry_point_where_they_stand() {
     }
 }
 
-/// The bad octets alone, and at the end of a name of 127 characters, which counts characters.
+/// The bad octets alone, and at the end of a name of 127 characters, which counts code points.
 #[test]
 fn bad_octets_alone_and_at_the_end_of_a_name_of_127_characters() {
     for bad in BAD {
@@ -79,11 +79,17 @@ fn bad_octets_alone_and_at_the_end_of_a_name_of_127_characters() {
         for answer in every_read(&[bad, b"/b"].concat()) {
             assert_refused(answer, (Reason::TypeCharacter, Some(0)));
         }
-        // 127 letters and the run: the continuation octets count nothing, the others one each.
-        let counted = bad.iter().filter(|&&o| !(0x80..=0xBF).contains(&o)).count();
+        // 127 letters and the run are 128 code points or more, each maximal subpart of the run
+        // one, so the name is refused for its length. 126 letters and a run of one subpart are 127
+        // and are refused for the run's first octet; a surrogate's encoding is three subparts.
+        let subparts = if bad == b"\xED\xA0\x80" { 3 } else { 1 };
         let text = [vec![b'a'; 127].as_slice(), bad, b"/b"].concat();
-        let wanted = if counted == 0 {
-            (Reason::TypeCharacter, Some(127))
+        for answer in every_read(&text) {
+            assert_refused(answer, (Reason::TypeLength, Some(0)));
+        }
+        let text = [vec![b'a'; 126].as_slice(), bad, b"/b"].concat();
+        let wanted = if subparts == 1 {
+            (Reason::TypeCharacter, Some(126))
         } else {
             (Reason::TypeLength, Some(0))
         };

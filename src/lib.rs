@@ -8,8 +8,9 @@
 //!   [`Constraint`] that an option makes.
 //! - [`is_media_type_name`] answers whether a text is a `restricted-name`.
 //!
-//! A text is anything that gives its bytes, a `str` or octets, and an index counts bytes. The
-//! library has no dependency.
+//! A text is anything that gives its bytes, a `str` or octets, and an index counts bytes. A limit
+//! on its length counts code points. The library's one dependency is `ltr8-unicode-units`, which
+//! counts them.
 //!
 //! ```
 //! use ltr8_http::MediaType;

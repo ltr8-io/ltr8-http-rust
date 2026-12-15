@@ -12,8 +12,15 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "ltr8-http"
 version = "0.0.0"
 dependencies = [
+ "ltr8-unicode-units",
  "serde_json",
 ]
+
+[[package]]
+name = "ltr8-unicode-units"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b449f0eecba889298d57f5604630a328c35c7c361a3cec17b94e666df0bf2407"
 
 [[package]]
 name = "memchr"

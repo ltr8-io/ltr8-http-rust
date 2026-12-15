@@ -4,7 +4,9 @@
 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) section 8.3.1 gives its form, its names are
 [RFC 6838](https://www.rfc-editor.org/rfc/rfc6838) section 4.2's, and its structured syntax suffix
 is [RFC 6839](https://www.rfc-editor.org/rfc/rfc6839)'s. It reads a text strictly and refuses it
-with a reason and a place. It has no dependency, needs no standard library, and uses no `unsafe`.
+with a reason and a place. Its one dependency is
+[ltr8-unicode-units](https://crates.io/crates/ltr8-unicode-units), which counts a text's code
+points and has none of its own. It needs no standard library and uses no `unsafe`.
 
 A media type is a top-level type and a subtype, as in `text/html`, a subtype that may end in a
 suffix that names the syntax beneath it, as `+json` does in `application/ld+json`, and parameters,
@@ -191,11 +193,12 @@ it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` fo
 | `NoValue` | a `=` followed by neither a quoted value nor a token character | the byte after it |
 | `DuplicateParameter` | a name that an earlier parameter has | the later name |
 
-**A text that is octets.** The length of a name counts characters: an octet from 0x80 to 0xBF counts
-nothing and any other counts one, whether or not the octets are UTF-8. Every other rule takes the
+**A text that is octets.** The length of a name counts code points, as ltr8-unicode-units counts
+them: each well-formed character is one, and each maximal subpart of an ill-formed sequence is one
+(Unicode section 3.9), whether or not the octets are UTF-8. Every other rule takes the
 octets one at a time, and an octet beyond ASCII is outside every part of a media type: a character
 is refused at its first octet. A name is empty where it holds no octet, so the octet 0xBF alone is
-refused for its character.
+refused for its character, and 127 letters and 0xBF are 128 code points.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. The message says what is wrong
@@ -204,18 +207,21 @@ caller has.
 
 ## The limits
 
-A media type of more than 1,024 octets of UTF-8 is refused before any octet of it is read, and a
-caller can raise the limit, to 8,192 at most. The limit is the library's and no standard's: RFC 9110
+A media type of more than 1,024 code points is refused before it is parsed, and a caller can raise
+the limit, to 8,192 at most. A text of more than four times the limit in octets is refused with no
+octet read, and so is one of fewer octets than `min_length`; the rest is counted no further than the
+answer needs. The limit is the library's and no standard's: RFC 9110
 bounds no field value, and RFC 6838 only a name. A longer text takes a parser of one's own.
 
-The length is the octets of the text as it is written, its whitespace and its quoting with it. A
+The length is the code points of the text as it is written, its whitespace and its quoting with it,
+each ill-formed subpart of UTF-8 one. It is refused with a message that says `code points`. A
 text of a length the options refuse is refused for that, whatever else is wrong with it, as a
 `Constraint` that has no index. The options are these, and each is unset until it is given.
 
 | Option | Admits | Where it is not set |
 |---|---|---|
-| `min_length` | a text of at least this many octets, 0 or more | any length |
-| `max_length` | a text of at most this many octets, 1 to 8,192 | 1,024 |
+| `min_length` | a text of at least this many code points, 0 or more | any length |
+| `max_length` | a text of at most this many code points, 1 to 8,192 | 1,024 |
 | `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
 | `types` | a type that is one of the names, without regard to ASCII case | any type |
 | `suffixes` | a subtype that is one of the names or ends in `+` and one of them | any subtype |
@@ -274,8 +280,9 @@ allocation.
 
 ## Requirements
 
-Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`. It has no
-dependency, which a test checks. It is not published, and has no version.
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`. Its one
+dependency is `ltr8-unicode-units` 1.0, of the ltr8 family and with none of its own, which a test
+checks. It is not published, and has no version.
 
 ## Building
 
@@ -286,7 +293,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi
-./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
 ./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 

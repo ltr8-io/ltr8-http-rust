@@ -4,6 +4,8 @@
 
 use alloc::vec::Vec;
 
+use ltr8_unicode_units::is_longer_than_code_points_bytes;
+
 use crate::error::Reason;
 
 /// A refusal: its reason, and its index where it has one.
@@ -70,17 +72,15 @@ pub(crate) const fn is_restricted_name(name: &[u8]) -> bool {
 
 /// Judges the octets as a `restricted-name`: the length first, then each octet from the left.
 ///
-/// The name is empty where it holds no octet. The longest it may be counts characters, so that an
-/// octet from 0x80 to 0xBF, which only continues a character in UTF-8, counts nothing and every
-/// other octet counts one, whether or not the octets are UTF-8. A text of 127 letters and then
-/// 0xBF is of 127 characters and refused for its last octet, and 127 letters and then 0xFF are 128.
-/// An octet 0xBF alone is of no character and no empty name, and is refused for its octet.
+/// The name is empty where it holds no octet. The longest it may be counts code points, as
+/// ltr8-unicode-units counts them: each well-formed character is one, and each maximal subpart of an
+/// ill-formed sequence is one, whether or not the octets are UTF-8. A name of at most 127 octets
+/// holds at most 127 code points, so only a longer one is counted. 127 letters and then 0xBF are
+/// 128 code points, and 126 letters and 0xBF are 127 and refused for their last octet.
 pub(crate) fn judge_name(name: &[u8]) -> Result<(), NameFault> {
-    let characters = name
-        .iter()
-        .filter(|octet| !(0x80..=0xBF).contains(*octet))
-        .count();
-    if name.is_empty() || characters > NAME_MAX {
+    if name.is_empty()
+        || (name.len() > NAME_MAX && is_longer_than_code_points_bytes(name, NAME_MAX))
+    {
         return Err(NameFault::Length);
     }
     for (at, &octet) in name.iter().enumerate() {
@@ -96,8 +96,9 @@ pub(crate) fn judge_name(name: &[u8]) -> Result<(), NameFault> {
     Ok(())
 }
 
-/// A parameter, as where its name and its value stand in the text. A position fits 16 bits, since
-/// a read judges the length of a text first and no option admits more than 8,192 octets.
+/// A parameter, as where its name and its value stand in the text. A position fits 16 bits: a text
+/// is judged first to be of at most 8,192 code points, and every octet of a media type that is read
+/// is ASCII, so no position is past octet 8,192.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Param {
     pub name: (u16, u16),
@@ -156,7 +157,9 @@ pub(crate) fn lower_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
         .cmp(b.iter().map(u8::to_ascii_lowercase))
 }
 
-/// Reads the text, whose length the caller has judged to be at most 65,535 octets. The faults are
+/// Reads the text, whose length the caller has judged to be at most 8,192 code points, which are
+/// at most 32,768 octets. A media type is ASCII, so the read stops at the first octet beyond it,
+/// and no parameter begins past octet 8,192. The faults are
 /// found in this order: the `/`, a media range, the type, the subtype, then the parameters from the
 /// left, each one wholly before the next.
 pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {

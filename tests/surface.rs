@@ -134,22 +134,35 @@ fn the_parameters_are_a_fused_exact_double_ended_iterator() {
     fused::<Parameters<'static>>();
 }
 
-/// The library has no dependency and forbids unsafe code by a line of its own.
+/// The library has one dependency, of the ltr8 family, which has none of its own, and it forbids
+/// unsafe code by a line of its own.
 #[test]
-fn the_library_has_no_dependency() {
+fn the_library_has_one_dependency_and_it_is_of_the_family() {
     let manifest = include_str!("../Cargo.toml");
-    assert!(!manifest.contains("[dependencies"), "{manifest}");
+    let (_, after) = manifest.split_once("[dependencies]").unwrap();
+    let (dependencies, _) = after.split_once("\n[").unwrap();
+    let lines: Vec<&str> = dependencies
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(lines, ["ltr8-unicode-units = \"1.0\""], "{manifest}");
     assert!(!manifest.contains("[build-dependencies"));
     assert!(manifest.contains("[dev-dependencies]"));
-    // The lock lists dev-dependencies too, so the one that reads the suite is the whole list.
+    // The lock lists dev-dependencies too: the family's crate and the one that reads the suite are
+    // the whole list, and the family's crate has no dependency of its own.
     let lock = include_str!("../Cargo.lock");
     let first = lock.find("name = \"ltr8-http\"").unwrap();
     let block = &lock[first..];
     let block = &block[..block.find("\n\n").unwrap_or(block.len())];
     assert!(
-        block.ends_with("dependencies = [\n \"serde_json\",\n]"),
+        block.ends_with("dependencies = [\n \"ltr8-unicode-units\",\n \"serde_json\",\n]"),
         "the lock lists another dependency: {block}"
     );
+    let first = lock.find("name = \"ltr8-unicode-units\"").unwrap();
+    let block = &lock[first..];
+    let block = &block[..block.find("\n\n").unwrap_or(block.len())];
+    assert!(!block.contains("dependencies"), "{block}");
+    assert!(block.contains("version = \"1."), "{block}");
 }
 
 #[test]

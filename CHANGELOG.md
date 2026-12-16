@@ -1,6 +1,7 @@
 # Changelog
 
-What each version of `ltr8-http` changed. The versions are the project's, the same in every port.
+What each version of `ltr8-http` changed. Its `MAJOR.MINOR` is the project's, the same in every
+port; its patch is this port's own.
 
 ## Unreleased
 

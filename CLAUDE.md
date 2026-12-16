@@ -80,7 +80,7 @@ it. Those who use the library resolve their own.
 
 All work goes through a pull request: a branch off `main`, a pull request against `main`, and
 nothing committed to `main` directly. A commit to a branch waits for nothing. A pull request of code
-is reviewed by someone who did not write it. Whoever writes a change does not merge it.
+is assessed by an agent that did not write it, and the hub's manager merges it.
 
 Before a pull request, run these and report the results:
 
@@ -101,7 +101,26 @@ CI is matched to the head commit: `gh run list --commit "$(git rev-parse HEAD)"`
 ## Releasing
 
 A release waits for the owner's word, and publishing is the owner's own act. A published version is
-permanent. The steps are not written yet.
+permanent: crates.io makes a version public at once and holds nothing for a review, and a yank
+stops new dependents and deletes nothing. So the owner approves before it is published. A minor or
+major version is the project's, released in every port together; a patch is this port's own.
+
+1. A pull request, the release change, sets `version` in `Cargo.toml` and `Cargo.lock` to the
+   release, removes `publish = false` and the comment above `version`, and adds
+   `homepage = "https://ltr8.io/http/rust/"`. It heads the changelog's `## Unreleased` section with
+   the version and the day, `## <version> - <day>`, and gives the README its install line,
+   `ltr8-http = "<MAJOR.MINOR>"`, in place of "Nothing is released yet". The hub pin in
+   `scripts/fetch-references.sh` is already the hub commit tagged `vMAJOR.MINOR.0`.
+2. CI is green for the release change's merge commit on `main`, matched by its SHA, and that
+   commit, and no other, is tagged `v<version>`, on the owner's word.
+3. The owner reviews `cargo package --list`, which names the files of the archive, and the archive
+   itself in `target/package/`, which `cargo package --locked` writes.
+4. From the tagged merge commit, the owner runs `cargo publish --locked` by hand with a token of
+   their own. crates.io has no pending publisher, so the first version cannot be published by a
+   workflow, and nothing but publishing takes the name. Where the day crates.io gives the version
+   differs from the changelog's, a pull request corrects the changelog.
+5. Trusted publishing and `release.yml`, on a pushed tag `v*`, follow for the second version, as
+   `docs/port-setup.md` of ltr8-io-standards lists under Rust, Release.
 
 ## Conventions
 

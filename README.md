@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "a parameter that is not a name and an equals sign, at byte 18"
     );
 
-    // A parser limits what it reads. Here only JSON, with no parameter, in 64 octets at most.
+    // A parser limits what it reads. Here only JSON, with no parameter, in 64 code points at most.
     let json = MediaTypeParser::builder()
         .max_length(64)
         .allow_parameters(false)
@@ -243,7 +243,7 @@ other ports refuse cannot be written.
 use ltr8_http::MediaTypeParser;
 
 fn main() -> Result<(), ltr8_http::BuildError> {
-    // A media type of at most 4,096 octets, past the default of 1,024.
+    // A media type of at most 4,096 code points, past the default of 1,024.
     let parser = MediaTypeParser::builder().max_length(4096).build()?;
     assert!(parser.is_valid("text/plain"));
     Ok(())
@@ -306,8 +306,7 @@ parameters as the text has `;`, at most a quarter of its octets, and gives them 
 times 1,364 is 16 KB. A text that is refused makes those lists and no more. A text of 8,192 code
 points may be of 32,768 octets, so a quarter of its octets is more than a quarter of 8,192: the
 lists of a text of 4,679 `;` and 3,510 characters of four octets reach 56 KB, which is refused
-at the first of those characters, against the 24.5 KB that a text of 8,192 octets could make
-before the limit counted code points. A test counts every allocation, and holds that ceiling
+at the first of those characters. A test counts every allocation, and holds that ceiling
 (`a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 
 ## Requirements
@@ -315,7 +314,7 @@ before the limit counted code points. A test counts every allocation, and holds 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`, and so does its one
 dependency, `ltr8-unicode-units` 1.0, which declares `extern crate alloc` with no feature to leave
 it out: a target with no allocator builds neither. That dependency is of the ltr8 family and has
-none of its own, which a test checks. It is not published, and has no version.
+none of its own, which a test checks.
 
 ## Building
 

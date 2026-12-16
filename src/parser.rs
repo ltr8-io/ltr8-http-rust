@@ -22,11 +22,12 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// | `types` | a type that is one of the names, compared without ASCII case | any type |
 /// | `suffixes` | a subtype that is one of the names or ends in `+` and one of them, compared without ASCII case | any subtype |
 ///
-/// The length is the octets of the text as it is written, its whitespace and its quoting with it,
-/// and is judged before any octet is read: a text of a length the options refuse is refused for
-/// that, whatever else is wrong with it. The options on the media type are judged once the text is
-/// one, in the order of the table, and the first that is broken is named. A list is a set, so a
-/// name given twice, in one case or in two, admits what it would once.
+/// The length is the code points of the text as it is written, each ill-formed subpart of UTF-8
+/// one, its whitespace and its quoting with it, and is judged before the text is parsed: a text of
+/// a length the options refuse is refused for that, whatever else is wrong with it. The options on
+/// the media type are judged once the text is one, in the order of the table, and the first that is
+/// broken is named. A list is a set, so a name given twice, in one case or in two, admits what it
+/// would once.
 ///
 /// Options make no parser where `types` or `suffixes` is empty, which would admit nothing, where
 /// `max_length` is 0 or above 8,192, where `min_length` is above `max_length`, set or by default,
@@ -73,7 +74,7 @@ pub struct MediaTypeParserBuilder<'a> {
 }
 
 impl MediaTypeParser<'static> {
-    /// The parser with no option set: a text of at most 1,024 octets, and any media type. It is
+    /// The parser with no option set: a text of at most 1,024 code points, and any media type. It is
     /// what [`MediaType::parse`] reads with.
     pub const ANY: Self = Self::new();
 }
@@ -215,15 +216,16 @@ fn ends_in(subtype: &[u8], name: &[u8]) -> bool {
 }
 
 impl<'a> MediaTypeParserBuilder<'a> {
-    /// Admits a text of at least this many octets of UTF-8.
-    pub const fn min_length(mut self, octets: usize) -> Self {
-        self.parser.min_length = Some(octets);
+    /// Admits a text of at least this many code points, each ill-formed subpart of UTF-8 one.
+    pub const fn min_length(mut self, code_points: usize) -> Self {
+        self.parser.min_length = Some(code_points);
         self
     }
 
-    /// Admits a text of at most this many octets of UTF-8, which is 1 to 8,192.
-    pub const fn max_length(mut self, octets: usize) -> Self {
-        self.parser.max_length = Some(octets);
+    /// Admits a text of at most this many code points, each ill-formed subpart of UTF-8 one, which
+    /// is 1 to 8,192.
+    pub const fn max_length(mut self, code_points: usize) -> Self {
+        self.parser.max_length = Some(code_points);
         self
     }
 

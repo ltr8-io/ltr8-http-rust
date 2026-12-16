@@ -66,7 +66,7 @@ pub enum Constraint {
     AllowParameters,
     /// The type is not one of `types`.
     Types,
-    /// The subtype is no one of `suffixes` and ends in no `+` and one of them.
+    /// The subtype is none of `suffixes` and ends in no `+` and one of them.
     Suffixes,
 }
 

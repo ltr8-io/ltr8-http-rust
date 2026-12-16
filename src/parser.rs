@@ -4,9 +4,9 @@ use crate::error::{BuildError, Constraint, MediaTypeParserError};
 use crate::media_type::MediaType;
 use crate::read::{self, Fault, Scanned};
 
-/// 1,024 octets of UTF-8, the longest text that a read admits where no option says otherwise.
+/// 1,024 code points, the longest text that a read admits where no option says otherwise.
 const MAX_LENGTH: usize = 1024;
-/// 8,192 octets, the most that `max_length` may be: eight times the default.
+/// 8,192 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 
 /// A reader of media types, whose options limit the length of the text and what is read.
@@ -16,8 +16,8 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 ///
 /// | Option | Admits | Where it is not set |
 /// |---|---|---|
-/// | `min_length` | a text of at least this many octets of UTF-8, 0 or more | any length |
-/// | `max_length` | a text of at most this many octets, 1 to 8,192 | 1,024 |
+/// | `min_length` | a text of at least this many code points, 0 or more | any length |
+/// | `max_length` | a text of at most this many code points, 1 to 8,192 | 1,024 |
 /// | `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
 /// | `types` | a type that is one of the names, compared without ASCII case | any type |
 /// | `suffixes` | a subtype that is one of the names or ends in `+` and one of them, compared without ASCII case | any subtype |
@@ -38,7 +38,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// with none admits, and is not equal to it.
 ///
 /// ```
-/// use ltr8_http::{MediaTypeParser, Constraint, MediaTypeParserError};
+/// use ltr8_http::{Constraint, MediaTypeParser, MediaTypeParserError};
 ///
 /// static JSON_ONLY: MediaTypeParser = match MediaTypeParser::builder()
 ///     .allow_parameters(false)

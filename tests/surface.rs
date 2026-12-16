@@ -121,8 +121,8 @@ fn the_errors_and_their_enums_may_gain_a_member() {
         MediaTypeParserError::Constraint { .. } => panic!("a constraint"),
         _ => panic!("another refusal"),
     }
-    // The doctests of `MediaTypeParserError` and `BuildError` hold that a program cannot make one. A
-    // `Reason` or a `Constraint` it can write, and the doctests do not say otherwise.
+    // The doctests of `MediaTypeParserError` and `BuildError` hold that a program cannot make one.
+    // A `Reason` or a `Constraint` it can write, and the doctests do not say otherwise.
 }
 
 fn fused<T: std::iter::FusedIterator + ExactSizeIterator + DoubleEndedIterator>() {}

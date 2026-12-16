@@ -54,7 +54,7 @@ pub struct MediaType {
 
 impl MediaType {
     /// Reads a media type, with the default options of [`MediaTypeParser::ANY`]: a text of at most
-    /// 1,024 octets.
+    /// 1,024 code points.
     ///
     /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8. A media
     /// type is ASCII, so octets beyond it are refused where they stand. A range of a larger text
@@ -62,7 +62,7 @@ impl MediaType {
     ///
     /// # Errors
     ///
-    /// The text is no media type, or is longer than 1,024 octets.
+    /// The text is no media type, or is longer than 1,024 code points.
     pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MediaTypeParserError> {
         MediaTypeParser::ANY.parse(text)
     }

@@ -220,12 +220,13 @@ Each is easy to break silently; the test that holds it is named.
   looks for no character, no code point's name and no octet written out, and for a cause,
   `a_build_refusal_says_why_and_a_parser_shows_its_options`).
 - **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the two
-  variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a program cannot
-  make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`: the
-  last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_` arm
-  of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
-  `unreachable_patterns` errors where an enum is exhaustive. A member added to `MediaTypeParserError` has
-  to be `Copy`, as the type is. `BuildError`'s field is private, held by a `compile_fail` doctest.
+  variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a program
+  cannot make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`:
+  the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_`
+  arm of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
+  `unreachable_patterns` errors where an enum is exhaustive. A member added to
+  `MediaTypeParserError` has to be `Copy`, as the type is. `BuildError`'s field is private, held by
+  a `compile_fail` doctest.
 - **Every setter, `build` and the builder are `const`**, so a `static` holds a parser that uses
   every option (`a_parser_and_a_builder_can_be_constants`). Every public type but the media type is
   `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the

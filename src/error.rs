@@ -70,7 +70,8 @@ pub enum Constraint {
     Suffixes,
 }
 
-/// Every refusal of a parse: a text refused, or a text or a media type that a parser's options refuse.
+/// Every refusal of a parse: a text refused, or a text or a media type that a parser's options
+/// refuse.
 ///
 /// A refusal holds nothing of the text, so it is safe to log, and a constraint's refusal holds no
 /// media type: [`MediaTypeParser::violation`](crate::MediaTypeParser::violation) judges one that

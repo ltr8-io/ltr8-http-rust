@@ -22,7 +22,7 @@ Nothing is released yet.
 ## Use
 
 ```rust
-use ltr8_http::{Constraint, MediaType, MediaTypeParserError, MediaTypeParser, Reason};
+use ltr8_http::{Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A media type is read to its parts. The type, the subtype and the names are in lower case.
@@ -169,9 +169,9 @@ more than the RFCs do, such as `char::is_alphanumeric`, which takes letters of e
 
 ## What it refuses
 
-A refusal is a `MediaTypeParserError`, with a reason and an index of bytes, or a constraint. The first
-fault in this order is the one given: the `/`, a media range, the type by its length and then its
-characters, the subtype the same way, then the parameters from the left, each wholly before the
+A refusal is a `MediaTypeParserError`, with a reason and an index of bytes, or a constraint. The
+first fault in this order is the one given: the `/`, a media range, the type by its length and then
+its characters, the subtype the same way, then the parameters from the left, each wholly before the
 next. A name that repeats an earlier one is found after its own value and before whatever follows
 it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` for
 `DuplicateParameter`. So `te xt/*` is refused for its range at 6, and not for its type at 2.

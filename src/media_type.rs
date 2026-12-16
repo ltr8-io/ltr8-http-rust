@@ -6,7 +6,7 @@ use core::fmt;
 use core::iter::FusedIterator;
 use core::str::FromStr;
 
-use crate::error::MediaTypeError;
+use crate::error::MediaTypeParserError;
 use crate::parser::MediaTypeParser;
 use crate::read::{self, Scanned, is_token_octet, lower_cmp};
 
@@ -41,7 +41,7 @@ use crate::read::{self, Scanned, is_token_octet, lower_cmp};
 /// assert_eq!(media_type.subtype(), "html");
 /// assert_eq!(media_type.parameter("CHARSET"), Some("utf-8"));
 /// assert_eq!(media_type.to_string(), "text/html;charset=utf-8;q=\"a\\\"b\"");
-/// # Ok::<(), ltr8_http::MediaTypeError>(())
+/// # Ok::<(), ltr8_http::MediaTypeParserError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MediaType {
@@ -63,7 +63,7 @@ impl MediaType {
     /// # Errors
     ///
     /// The text is no media type, or is longer than 1,024 octets.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MediaTypeError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MediaTypeParserError> {
         MediaTypeParser::ANY.parse(text)
     }
 
@@ -266,7 +266,7 @@ impl fmt::Debug for DebugParameters<'_> {
 }
 
 impl FromStr for MediaType {
-    type Err = MediaTypeError;
+    type Err = MediaTypeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)

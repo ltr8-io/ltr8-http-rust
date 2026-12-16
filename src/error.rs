@@ -70,7 +70,7 @@ pub enum Constraint {
     Suffixes,
 }
 
-/// A text refused, or a text or a media type that a parser's options refuse.
+/// Every refusal of a parse: a text refused, or a text or a media type that a parser's options refuse.
 ///
 /// A refusal holds nothing of the text, so it is safe to log, and a constraint's refusal holds no
 /// media type: [`MediaTypeParser::violation`](crate::MediaTypeParser::violation) judges one that
@@ -80,17 +80,17 @@ pub enum Constraint {
 /// `Copy`, as the type is, and a program cannot make one:
 ///
 /// ```compile_fail,E0639
-/// use ltr8_http::{MediaTypeError, Reason};
-/// let _ = MediaTypeError::Syntax { reason: Reason::NoSlash, index: None };
+/// use ltr8_http::{MediaTypeParserError, Reason};
+/// let _ = MediaTypeParserError::Syntax { reason: Reason::NoSlash, index: None };
 /// ```
 ///
 /// ```compile_fail,E0639
-/// use ltr8_http::{Constraint, MediaTypeError};
-/// let _ = MediaTypeError::Constraint { constraint: Constraint::Types };
+/// use ltr8_http::{Constraint, MediaTypeParserError};
+/// let _ = MediaTypeParserError::Constraint { constraint: Constraint::Types, bound: None };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum MediaTypeError {
+pub enum MediaTypeParserError {
     /// The text is no media type.
     #[non_exhaustive]
     Syntax {
@@ -106,10 +106,14 @@ pub enum MediaTypeError {
     Constraint {
         /// The option that is broken.
         constraint: Constraint,
+        /// The figure the text's length was held to, in code points, for `min_length` and
+        /// `max_length`; `None` for every other option. It is the option's figure, and nothing
+        /// of the text.
+        bound: Option<usize>,
     },
 }
 
-impl fmt::Display for MediaTypeError {
+impl fmt::Display for MediaTypeParserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax { reason, index } => {
@@ -138,7 +142,7 @@ impl fmt::Display for MediaTypeError {
                     None => Ok(()),
                 }
             }
-            Self::Constraint { constraint } => f.write_str(match constraint {
+            Self::Constraint { constraint, .. } => f.write_str(match constraint {
                 Constraint::MinLength => "the text is shorter than min_length code points",
                 Constraint::MaxLength => "the text is longer than max_length code points",
                 Constraint::AllowParameters => {
@@ -151,7 +155,7 @@ impl fmt::Display for MediaTypeError {
     }
 }
 
-impl Error for MediaTypeError {}
+impl Error for MediaTypeParserError {}
 
 /// Options that make no parser. Its message says why.
 ///

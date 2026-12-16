@@ -8,8 +8,8 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::str::FromStr;
 
 use ltr8_http::{
-    BuildError, Constraint, MediaType, MediaTypeError, MediaTypeParser, MediaTypeParserBuilder,
-    Parameters, Reason,
+    BuildError, Constraint, MediaType, MediaTypeParser, MediaTypeParserBuilder,
+    MediaTypeParserError, Parameters, Reason,
 };
 
 fn everywhere<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe + Debug>() {}
@@ -19,7 +19,7 @@ fn the_types_are_send_sync_unwind_safe_and_debug() {
     everywhere::<MediaType>();
     everywhere::<MediaTypeParser<'static>>();
     everywhere::<MediaTypeParserBuilder<'static>>();
-    everywhere::<MediaTypeError>();
+    everywhere::<MediaTypeParserError>();
     everywhere::<BuildError>();
     everywhere::<Reason>();
     everywhere::<Constraint>();
@@ -32,13 +32,13 @@ fn copy_eq_hash<T: Copy + Eq + Hash>() {}
 fn every_public_type_but_the_media_type_is_copy_eq_and_hash() {
     copy_eq_hash::<MediaTypeParser<'static>>();
     copy_eq_hash::<MediaTypeParserBuilder<'static>>();
-    copy_eq_hash::<MediaTypeError>();
+    copy_eq_hash::<MediaTypeParserError>();
     copy_eq_hash::<BuildError>();
     copy_eq_hash::<Reason>();
     copy_eq_hash::<Constraint>();
 }
 
-fn value<T: Clone + Eq + Hash + Display + FromStr<Err = MediaTypeError>>() {}
+fn value<T: Clone + Eq + Hash + Display + FromStr<Err = MediaTypeParserError>>() {}
 
 #[test]
 fn a_media_type_is_a_value_of_a_type_of_its_own() {
@@ -51,9 +51,9 @@ fn a_media_type_is_a_value_of_a_type_of_its_own() {
 #[test]
 fn a_read_gives_the_media_type_or_the_error_itself() {
     let parser = MediaTypeParser::builder().build().unwrap();
-    let _: Result<MediaType, MediaTypeError> = MediaType::parse("a/b");
-    let _: Result<MediaType, MediaTypeError> = parser.parse(b"a/b");
-    let _: Result<MediaType, MediaTypeError> = "a/b".parse::<MediaType>();
+    let _: Result<MediaType, MediaTypeParserError> = MediaType::parse("a/b");
+    let _: Result<MediaType, MediaTypeParserError> = parser.parse(b"a/b");
+    let _: Result<MediaType, MediaTypeParserError> = "a/b".parse::<MediaType>();
     let _: Result<MediaTypeParser<'_>, BuildError> = MediaTypeParser::builder().build();
     let _: bool = MediaType::is_valid("a/b");
     let _: bool = parser.is_valid(b"a/b");
@@ -115,13 +115,13 @@ fn a_parser_and_a_builder_can_be_constants() {
 fn the_errors_and_their_enums_may_gain_a_member() {
     let error = MediaType::parse("a/b;c").unwrap_err();
     match error {
-        MediaTypeError::Syntax { reason, index, .. } => {
+        MediaTypeParserError::Syntax { reason, index, .. } => {
             assert_eq!((reason, index), (Reason::ParameterName, Some(5)));
         }
-        MediaTypeError::Constraint { .. } => panic!("a constraint"),
+        MediaTypeParserError::Constraint { .. } => panic!("a constraint"),
         _ => panic!("another refusal"),
     }
-    // The doctests of `MediaTypeError` and `BuildError` hold that a program cannot make one. A
+    // The doctests of `MediaTypeParserError` and `BuildError` hold that a program cannot make one. A
     // `Reason` or a `Constraint` it can write, and the doctests do not say otherwise.
 }
 

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_http::{
-    Constraint, MediaType, MediaTypeError, MediaTypeParser, Reason, is_media_type_name,
+    Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -743,7 +743,7 @@ fn ask<T: AsRef<[u8]> + ?Sized>(parser: &MediaTypeParser<'_>, text: &T) -> Said 
     said_of(parser.parse(text))
 }
 
-fn said_of(answer: Result<MediaType, MediaTypeError>) -> Said {
+fn said_of(answer: Result<MediaType, MediaTypeParserError>) -> Said {
     match answer {
         Ok(media_type) => Said::Accepted(Shape {
             type_: media_type.type_().to_owned(),
@@ -754,7 +754,7 @@ fn said_of(answer: Result<MediaType, MediaTypeError>) -> Said {
                 .collect(),
             suffix: media_type.suffix().map(str::to_owned),
         }),
-        Err(MediaTypeError::Syntax { reason, index, .. }) => Said::Reason(
+        Err(MediaTypeParserError::Syntax { reason, index, .. }) => Said::Reason(
             match reason {
                 Reason::NoSlash => "NO_SLASH",
                 Reason::MediaRange => "MEDIA_RANGE",
@@ -774,7 +774,7 @@ fn said_of(answer: Result<MediaType, MediaTypeError>) -> Said {
             },
             index,
         ),
-        Err(MediaTypeError::Constraint { constraint, .. }) => {
+        Err(MediaTypeParserError::Constraint { constraint, .. }) => {
             Said::Constraint(constraint_name(constraint))
         }
         Err(other) => panic!("{other:?} is no refusal of the suite"),

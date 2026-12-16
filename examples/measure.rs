@@ -29,7 +29,7 @@ use std::env;
 use std::hint::black_box;
 use std::time::Instant;
 
-use ltr8_http::{MediaType, MediaTypeError, MediaTypeParser};
+use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError};
 
 /// The `n`th name: three lower-case letters, so that no two are one without regard to case.
 fn name(n: usize) -> String {
@@ -198,7 +198,7 @@ fn main() {
     );
 }
 
-fn shown(answer: &Result<MediaType, MediaTypeError>) -> String {
+fn shown(answer: &Result<MediaType, MediaTypeParserError>) -> String {
     match answer {
         Ok(media_type) => format!("{} parameters read", media_type.parameters().len()),
         Err(error) => format!("{error:?}"),

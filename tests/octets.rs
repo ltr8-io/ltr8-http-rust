@@ -1,7 +1,7 @@
 //! Octets that are no UTF-8, asked of every entry point that takes bytes: each with the fault as
 //! the last octet, alone in an array, and as a range of a larger one.
 
-use ltr8_http::{MediaType, MediaTypeError, MediaTypeParser, Reason, is_media_type_name};
+use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name};
 
 /// An octet or a run that is no UTF-8: a lead that nothing continues, a continuation that nothing
 /// leads, an octet no UTF-8 has, and a surrogate's encoding.
@@ -32,7 +32,7 @@ fn places(bad: &[u8]) -> Vec<(Vec<u8>, Reason, usize)> {
     ]
 }
 
-fn every_read(text: &[u8]) -> Vec<Result<MediaType, MediaTypeError>> {
+fn every_read(text: &[u8]) -> Vec<Result<MediaType, MediaTypeParserError>> {
     let wide = MediaTypeParser::builder().max_length(8192).build().unwrap();
     let mut larger = b"\xFF\xBF;".to_vec();
     larger.extend(text);
@@ -47,9 +47,14 @@ fn every_read(text: &[u8]) -> Vec<Result<MediaType, MediaTypeError>> {
     ]
 }
 
-fn assert_refused(answer: Result<MediaType, MediaTypeError>, wanted: (Reason, Option<usize>)) {
+fn assert_refused(
+    answer: Result<MediaType, MediaTypeParserError>,
+    wanted: (Reason, Option<usize>),
+) {
     match answer {
-        Err(MediaTypeError::Syntax { reason, index, .. }) => assert_eq!((reason, index), wanted),
+        Err(MediaTypeParserError::Syntax { reason, index, .. }) => {
+            assert_eq!((reason, index), wanted)
+        }
         other => panic!("{other:?}, expected {wanted:?}"),
     }
 }

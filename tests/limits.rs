@@ -3,18 +3,18 @@
 
 use std::fmt::Write;
 
-use ltr8_http::{Constraint, MediaType, MediaTypeError, MediaTypeParser, Reason};
+use ltr8_http::{Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason};
 
-fn syntax(error: &MediaTypeError) -> (Reason, Option<usize>) {
+fn syntax(error: &MediaTypeParserError) -> (Reason, Option<usize>) {
     match error {
-        MediaTypeError::Syntax { reason, index, .. } => (*reason, *index),
+        MediaTypeParserError::Syntax { reason, index, .. } => (*reason, *index),
         other => panic!("{other:?} is no refusal of the syntax"),
     }
 }
 
-fn constraint(error: &MediaTypeError) -> Constraint {
+fn constraint(error: &MediaTypeParserError) -> Constraint {
     match error {
-        MediaTypeError::Constraint { constraint, .. } => *constraint,
+        MediaTypeParserError::Constraint { constraint, .. } => *constraint,
         other => panic!("{other:?} is no refusal of an option"),
     }
 }
@@ -26,7 +26,7 @@ fn media_type_of(length: usize) -> String {
 }
 
 /// Every read the default has, answered for a text.
-fn plain(text: &[u8]) -> Vec<Result<MediaType, MediaTypeError>> {
+fn plain(text: &[u8]) -> Vec<Result<MediaType, MediaTypeParserError>> {
     let mut larger = b"/;\"".to_vec();
     larger.extend(text);
     larger.extend(b"\\;");

@@ -1,11 +1,11 @@
 //! The options: what makes no parser, what each admits, the order they are judged in, and a list
 //! as a set.
 
-use ltr8_http::{BuildError, Constraint, MediaType, MediaTypeError, MediaTypeParser};
+use ltr8_http::{BuildError, Constraint, MediaType, MediaTypeParser, MediaTypeParserError};
 
 fn refused(parser: &MediaTypeParser<'_>, text: &str) -> Constraint {
     match parser.parse(text) {
-        Err(MediaTypeError::Constraint { constraint, .. }) => constraint,
+        Err(MediaTypeParserError::Constraint { constraint, .. }) => constraint,
         other => panic!("{text}: {other:?}"),
     }
 }
@@ -191,7 +191,7 @@ fn allow_parameters_false_admits_a_media_type_with_no_parameter() {
     // A text that is no media type is refused for that first.
     assert!(matches!(
         parser.parse("a/b;c"),
-        Err(MediaTypeError::Syntax { .. })
+        Err(MediaTypeParserError::Syntax { .. })
     ));
 }
 

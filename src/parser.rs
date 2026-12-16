@@ -1,12 +1,12 @@
 use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
 
-use crate::error::{BuildError, Constraint, MediaTypeError};
+use crate::error::{BuildError, Constraint, MediaTypeParserError};
 use crate::media_type::MediaType;
 use crate::read::{self, Fault, Scanned};
 
-/// 1,024 octets of UTF-8, the longest text that a read admits where no option says otherwise.
+/// 1,024 code points, the longest text that a read admits where no option says otherwise.
 const MAX_LENGTH: usize = 1024;
-/// 8,192 octets, the most that `max_length` may be: eight times the default.
+/// 8,192 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 
 /// A reader of media types, whose options limit the length of the text and what is read.
@@ -16,8 +16,8 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 ///
 /// | Option | Admits | Where it is not set |
 /// |---|---|---|
-/// | `min_length` | a text of at least this many octets of UTF-8, 0 or more | any length |
-/// | `max_length` | a text of at most this many octets, 1 to 8,192 | 1,024 |
+/// | `min_length` | a text of at least this many code points, 0 or more | any length |
+/// | `max_length` | a text of at most this many code points, 1 to 8,192 | 1,024 |
 /// | `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
 /// | `types` | a type that is one of the names, compared without ASCII case | any type |
 /// | `suffixes` | a subtype that is one of the names or ends in `+` and one of them, compared without ASCII case | any subtype |
@@ -38,7 +38,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// with none admits, and is not equal to it.
 ///
 /// ```
-/// use ltr8_http::{MediaTypeParser, Constraint, MediaTypeError};
+/// use ltr8_http::{Constraint, MediaTypeParser, MediaTypeParserError};
 ///
 /// static JSON_ONLY: MediaTypeParser = match MediaTypeParser::builder()
 ///     .allow_parameters(false)
@@ -52,7 +52,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// assert!(JSON_ONLY.is_valid("application/ld+json"));
 /// assert!(matches!(
 ///     JSON_ONLY.parse("application/xml"),
-///     Err(MediaTypeError::Constraint { constraint: Constraint::Suffixes, .. }),
+///     Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,7 +106,10 @@ impl<'a> MediaTypeParser<'a> {
     /// The text is of a length that the options refuse, or it is no media type, or it is one that
     /// the options refuse. The length is judged first, then the text in the order of
     /// [`Reason`](crate::Reason), then the options on the media type.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<MediaType, MediaTypeError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &T,
+    ) -> Result<MediaType, MediaTypeParserError> {
         let text = text.as_ref();
         let scanned = self.check(text)?;
         Ok(MediaType::make(text, scanned))
@@ -131,9 +134,13 @@ impl<'a> MediaTypeParser<'a> {
     }
 
     /// Judges the length, then the text, then the options on the media type it is.
-    fn check(&self, text: &[u8]) -> Result<Scanned, MediaTypeError> {
+    fn check(&self, text: &[u8]) -> Result<Scanned, MediaTypeParserError> {
         if let Some(constraint) = self.length_violation(text) {
-            return Err(MediaTypeError::Constraint { constraint });
+            let bound = match constraint {
+                Constraint::MinLength => self.min_length,
+                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
+            };
+            return Err(MediaTypeParserError::Constraint { constraint, bound });
         }
         let scanned = read::scan(text).map_err(syntax)?;
         match self.judge(
@@ -141,7 +148,10 @@ impl<'a> MediaTypeParser<'a> {
             scanned.subtype(text),
             scanned.params.len(),
         ) {
-            Some(constraint) => Err(MediaTypeError::Constraint { constraint }),
+            Some(constraint) => Err(MediaTypeParserError::Constraint {
+                constraint,
+                bound: None,
+            }),
             None => Ok(scanned),
         }
     }
@@ -298,8 +308,8 @@ impl<'a> MediaTypeParserBuilder<'a> {
     }
 }
 
-fn syntax((reason, index): Fault) -> MediaTypeError {
-    MediaTypeError::Syntax { reason, index }
+fn syntax((reason, index): Fault) -> MediaTypeParserError {
+    MediaTypeParserError::Syntax { reason, index }
 }
 
 #[cfg(test)]

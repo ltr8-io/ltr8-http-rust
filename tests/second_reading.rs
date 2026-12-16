@@ -10,7 +10,7 @@
 mod random;
 
 use ltr8_http::{
-    Constraint, MediaType, MediaTypeError, MediaTypeParser, Reason, is_media_type_name,
+    Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name,
 };
 use random::Random;
 
@@ -391,7 +391,7 @@ fn agrees(text: &[u8]) -> Result<(), String> {
                 }
             }
         }
-        (Err(MediaTypeError::Syntax { reason, index, .. }), Err((wanted, at)))
+        (Err(MediaTypeParserError::Syntax { reason, index, .. }), Err((wanted, at)))
             if reason == wanted && index == at => {}
         _ => return Err(format!("answered {answer:?}, expected {wanted:?}")),
     }
@@ -796,10 +796,12 @@ fn options_are_judged_as_a_second_reading_judges_them() {
             let answer = parser.parse(text);
             match (&answer, &wanted) {
                 (Ok(_), Ok(())) => {}
-                (Err(MediaTypeError::Constraint { constraint, .. }), Err(Err(wanted)))
+                (Err(MediaTypeParserError::Constraint { constraint, .. }), Err(Err(wanted)))
                     if constraint == wanted => {}
-                (Err(MediaTypeError::Syntax { reason, index, .. }), Err(Ok((wanted, at))))
-                    if reason == wanted && index == at => {}
+                (
+                    Err(MediaTypeParserError::Syntax { reason, index, .. }),
+                    Err(Ok((wanted, at))),
+                ) if reason == wanted && index == at => {}
                 _ => panic!(
                     "{:?} under {parser:?}: {answer:?}, expected {wanted:?}",
                     String::from_utf8_lossy(text)

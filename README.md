@@ -22,7 +22,7 @@ Nothing is released yet.
 ## Use
 
 ```rust
-use ltr8_http::{Constraint, MediaType, MediaTypeError, MediaTypeParser, Reason};
+use ltr8_http::{Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A media type is read to its parts. The type, the subtype and the names are in lower case.
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let refused = MediaType::parse("text/html; charset").unwrap_err();
     assert!(matches!(
         refused,
-        MediaTypeError::Syntax { reason: Reason::ParameterName, index: Some(18), .. }
+        MediaTypeParserError::Syntax { reason: Reason::ParameterName, index: Some(18), .. }
     ));
     assert_eq!(
         refused.to_string(),
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(json.is_valid("application/vnd.api+json"));
     assert!(matches!(
         json.parse("application/xml"),
-        Err(MediaTypeError::Constraint { constraint: Constraint::Suffixes, .. })
+        Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. })
     ));
     Ok(())
 }
@@ -123,7 +123,7 @@ value. The two lengths are of the text, and a media type has no length to judge.
 | `MediaType::parse(text)`, `MediaType::is_valid(text)`, `FromStr` | The read with the default options, and whether a text is one |
 | `MediaTypeParser`, `MediaTypeParser::builder()`, `MediaTypeParserBuilder`, `MediaTypeParser::ANY` | A reader with options, which the builder sets one at a time: `min_length`, `max_length`, `allow_parameters`, `types`, `suffixes`, and `build()` |
 | `parser.parse(text)`, `parser.is_valid(text)`, `parser.violation(&media_type)` | The read, whether, and the option on a media type that a media type breaks, or none |
-| `MediaTypeError`, `Reason`, `Constraint`, `BuildError` | Why a text is refused, which option a text or a media type breaks, and why options make no parser |
+| `MediaTypeParserError`, `Reason`, `Constraint`, `BuildError` | Why a text is refused, which option a text or a media type breaks, and why options make no parser |
 | `is_media_type_name(text)` | Whether a text is RFC 6838 section 4.2's `restricted-name` |
 | `Parameters` | The iterator that `parameters()` gives |
 
@@ -169,9 +169,9 @@ more than the RFCs do, such as `char::is_alphanumeric`, which takes letters of e
 
 ## What it refuses
 
-A refusal is a `MediaTypeError`, with a reason and an index of bytes, or a constraint. The first
-fault in this order is the one given: the `/`, a media range, the type by its length and then its
-characters, the subtype the same way, then the parameters from the left, each wholly before the
+A refusal is a `MediaTypeParserError`, with a reason and an index of bytes, or a constraint. The
+first fault in this order is the one given: the `/`, a media range, the type by its length and then
+its characters, the subtype the same way, then the parameters from the left, each wholly before the
 next. A name that repeats an earlier one is found after its own value and before whatever follows
 it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` for
 `DuplicateParameter`. So `te xt/*` is refused for its range at 6, and not for its type at 2.
@@ -199,6 +199,13 @@ them: each well-formed character is one, and each maximal subpart of an ill-form
 octets one at a time, and an octet beyond ASCII is outside every part of a media type: a character
 is refused at its first octet. A name is empty where it holds no octet, so the octet 0xBF alone is
 refused for its character, and 127 letters and 0xBF are 128 code points.
+
+**A refusal of a constraint carries its `bound`.** `Constraint { constraint, bound }`: for
+`min_length` and `max_length` the `bound` is `Some` of the figure the length was held to, in code
+points, the default 1,024 where `max_length` is not set; for every other option it is `None`. It is
+the option's figure and nothing of the text. `MediaTypeParserError` is the base of the two kinds, as
+the enum of every refusal of a parse; a later version may add a kind, so a `match` on it keeps an
+arm for the rest.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. The message says what is wrong

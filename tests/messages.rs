@@ -2,7 +2,7 @@
 //! reading, but it holds nothing of the text, and a test that compared less would let a refused
 //! octet into it.
 
-use ltr8_http::{MediaType, MediaTypeError, MediaTypeParser};
+use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`. The text starts
 /// with a character beyond ASCII where the grammar admits one before it, so that no index is 0 by
@@ -134,7 +134,7 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: MaxLength }"
+        "Constraint { constraint: MaxLength, bound: Some(3) }"
     );
     let refusal = shorter.parse("a/b").unwrap_err();
     assert_eq!(
@@ -143,7 +143,7 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: MinLength }"
+        "Constraint { constraint: MinLength, bound: Some(50) }"
     );
     let value = |build: ltr8_http::MediaTypeParserBuilder<'_>, text: &str| {
         build.build().unwrap().parse(text).unwrap_err()
@@ -156,11 +156,14 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: AllowParameters }"
+        "Constraint { constraint: AllowParameters, bound: None }"
     );
     let refusal = value(b().types(&["image"]), "SECRET/b");
     assert_eq!(refusal.to_string(), "the type is none of the types");
-    assert_eq!(format!("{refusal:?}"), "Constraint { constraint: Types }");
+    assert_eq!(
+        format!("{refusal:?}"),
+        "Constraint { constraint: Types, bound: None }"
+    );
     let refusal = value(b().suffixes(&["json"]), "a/SECRET");
     assert_eq!(
         refusal.to_string(),
@@ -168,8 +171,33 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: Suffixes }"
+        "Constraint { constraint: Suffixes, bound: None }"
     );
+}
+
+/// A refusal of a length carries the figure the length was held to, the default of `max_length`
+/// where it is not set, and every other refusal of an option carries none.
+#[test]
+fn a_refusal_of_a_length_carries_its_bound() {
+    let figure = |error: MediaTypeParserError| match error {
+        MediaTypeParserError::Constraint { bound, .. } => bound,
+        other => panic!("{other:?} is no constraint"),
+    };
+    let default = MediaTypeParser::builder().build().unwrap();
+    assert_eq!(
+        figure(default.parse(&"a/".repeat(600)).unwrap_err()),
+        Some(1024)
+    );
+    let raised = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    assert_eq!(
+        figure(raised.parse(&"a/".repeat(5000)).unwrap_err()),
+        Some(8192)
+    );
+    let types = MediaTypeParser::builder()
+        .types(&["image"])
+        .build()
+        .unwrap();
+    assert_eq!(figure(types.parse("a/b").unwrap_err()), None);
 }
 
 /// The message of options that make no parser, and `Debug` of a parser, which shows its options.
@@ -267,7 +295,7 @@ fn no_path_of_a_refusal_shows_the_text() {
             }
         }
         assert!(refusal.source().is_none(), "{refusal:?} has a cause");
-        constraints += usize::from(matches!(refusal, MediaTypeError::Constraint { .. }));
+        constraints += usize::from(matches!(refusal, MediaTypeParserError::Constraint { .. }));
     }
     assert_eq!(
         (refusals.len(), constraints),

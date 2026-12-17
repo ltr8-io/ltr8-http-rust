@@ -17,7 +17,18 @@ It is the Rust port of the ltr8-http project, one library in several languages, 
 [ltr8-io/ltr8-http](https://github.com/ltr8-io/ltr8-http). The documentation of the ltr8 libraries
 is published at https://ltr8.io.
 
-Nothing is released yet.
+## Install
+
+```sh
+cargo add ltr8-http
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-http = "1.0"
+```
 
 ## Use
 
@@ -350,4 +361,4 @@ policy in full.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](https://github.com/ltr8-io/ltr8-http-rust/blob/main/LICENSE).

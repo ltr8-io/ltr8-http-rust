@@ -31,8 +31,8 @@ Five rules are the project's:
   `Refs ltr8-io/ltr8-http#N` and never close: an issue that names ports is closed at the hub, when
   its fix is released in every port it names. No issue is opened here, and no pull request is taken
   from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
-- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds `0.0.0`
-  and `publish = false` until the owner agrees one.
+- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
+  version last agreed for release; publishing is the owner's act (Releasing).
 
 ## Build
 
@@ -127,8 +127,8 @@ major version is the project's, released in every port together; a patch is this
 - One runtime dependency, `ltr8-unicode-units` 1.0, of the family, which the family's rule allows,
   and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is tested, as the units crate
   is at 1.0.0 (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, which the units crate needs
-  too, since it declares `extern crate alloc` with no feature to leave it out
-  (ltr8-io/ltr8-unicode-units#30), and no unsafe code in the
+  too, since with its default `alloc` feature, which this crate keeps, it declares
+  `extern crate alloc` (ltr8-io/ltr8-unicode-units#30), and no unsafe code in the
   library, which `src/lib.rs` forbids by a line a test requires
   (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies it elsewhere, and
   `tests/allocations.rs` alone allows it, for an allocator that counts.

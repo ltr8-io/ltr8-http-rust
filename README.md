@@ -17,7 +17,18 @@ It is the Rust port of the ltr8-http project, one library in several languages, 
 [ltr8-io/ltr8-http](https://github.com/ltr8-io/ltr8-http). The documentation of the ltr8 libraries
 is published at https://ltr8.io.
 
-Nothing is released yet.
+## Install
+
+```sh
+cargo add ltr8-http
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-http = "1.0"
+```
 
 ## Use
 
@@ -312,9 +323,9 @@ at the first of those characters. A test counts every allocation, and holds that
 ## Requirements
 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`, and so does its one
-dependency, `ltr8-unicode-units` 1.0, which declares `extern crate alloc` with no feature to leave
-it out: a target with no allocator builds neither. That dependency is of the ltr8 family and has
-none of its own, which a test checks.
+dependency, `ltr8-unicode-units` 1.0, which with its default `alloc` feature, which this crate keeps,
+declares `extern crate alloc`: a target with no allocator builds neither. That dependency is of
+the ltr8 family and has none of its own, which a test checks.
 
 ## Building
 
@@ -350,4 +361,4 @@ policy in full.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](https://github.com/ltr8-io/ltr8-http-rust/blob/main/LICENSE).

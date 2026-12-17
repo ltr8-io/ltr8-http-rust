@@ -1,13 +1,12 @@
 [package]
 name = "ltr8-http"
-# No version is agreed, and nothing is published. The owner sets both.
-version = "0.0.0"
-publish = false
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "HTTP field values for Rust: read a media type (RFC 9110, RFC 6838, RFC 6839)"
 license = "Apache-2.0"
 authors = ["David Ryan <oobles@users.noreply.github.com>"]
+homepage = "https://ltr8.io/http/rust/"
 repository = "https://github.com/ltr8-io/ltr8-http-rust"
 readme = "README.md"
 keywords = ["http", "media-type", "mime", "content-type", "parser"]

@@ -323,9 +323,9 @@ at the first of those characters. A test counts every allocation, and holds that
 ## Requirements
 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`, and so does its one
-dependency, `ltr8-unicode-units` 1.0, which declares `extern crate alloc` with no feature to leave
-it out: a target with no allocator builds neither. That dependency is of the ltr8 family and has
-none of its own, which a test checks.
+dependency, `ltr8-unicode-units` 1.0, which with its default `alloc` feature, which this crate keeps,
+declares `extern crate alloc`: a target with no allocator builds neither. That dependency is of
+the ltr8 family and has none of its own, which a test checks.
 
 ## Building
 

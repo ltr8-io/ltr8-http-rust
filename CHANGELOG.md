@@ -37,6 +37,31 @@ Added:
   code points, and the bound.
 - `MediaTypeParserError::Constraint { constraint, slash, subtype_end }`: the option on the media
   type broken, the index of the `/` and the index where the subtype ends.
+- `field`, a module of RFC 9110 section 5's field grammar, as functions of a `str` or octets, an
+  index in bytes: `is_tchar`, `is_ows_char`, `is_token`, `is_field_name`, `token_end`,
+  `token_start`, `ows_end` and `ows_start`; `read_quoted_string`, a `Cow<str>` of the value quoted,
+  `try_read_quoted_string` and `is_quoted_string`; `read_field_value`, `try_read_field_value` and
+  `is_field_value`; `write_token_or_quoted_string`, which writes a value as a media type writes a
+  parameter's, and `is_writable_token_or_quoted_string`; and `list_elements`, RFC 9110 section
+  5.6.1's list split as a recipient reads it, an iterator of `ListElements` of the elements'
+  ranges. Nothing beyond ASCII is read. ltr8-io/ltr8-http#52.
+- `FieldSyntaxError`, the field grammar's refusal, with a `reason` of ten `FieldReason`s and an
+  `index`. It holds nothing of the text.
+- `Accept`, the value of an `Accept` field, read by an `AcceptFormat`: its `MediaRange`s in the
+  field's order, `ranges()`, read by the list rule, and `weight(&media_type)`, the weight of the
+  most specific range that matches, by RFC 9110 section 12.5.1, 0 where none does.
+  `MediaRange` is a range and its weight, a `u16` of thousandths read by the `qvalue` grammar,
+  with `type_()`, `subtype()`, `parameters()`, `parameter(name)` and `matches(&media_type)`. A `q`
+  in any case, wherever it stands, is the weight. Each has `Display`, its canonical text, and
+  `FromStr`. ltr8-io/ltr8-http#53.
+- `AcceptFormat`, `Copy` and `const`, with `STANDARD` and `builder()`, an `AcceptFormatBuilder` of
+  `min_length` and `max_length`, 1,024 code points by default and 8,192 at most: `read`,
+  `read_media_range` and `read_str`, `try_read`, `try_read_media_range` and `try_read_str`,
+  `is_valid` and `is_valid_media_range`; `write`, `write_media_range` and `write_str`, and
+  `is_writable`, `is_writable_media_range` and `is_writable_str`. A write is held to the length of
+  the canonical text, which for an `Accept` may be longer than the text read.
+- `AcceptParserError`: `Syntax { reason, index }`, with an `AcceptReason` of fourteen, the media
+  type's reasons but `MediaRange`, and `Weight`; and `Length { constraint, count, bound }`.
 
 Changed:
 
@@ -48,6 +73,10 @@ Changed:
 - A format given an option as its default, as a `max_length` of 1,024, is equal to one given none.
 - A refusal's message names the length and the bound: "the text is 4 code points, longer than
   max_length, 3".
+- A media type's parameter values are spelled by the field grammar's code, and its parameters read
+  by the same quoted string. No answer changes.
+- The conformance suite is the hub's at adb5e5b, which adds the cases of the field grammar and of
+  `Accept`; no case of a media type changed.
 
 ## 1.0.0 - 2026-12-17
 

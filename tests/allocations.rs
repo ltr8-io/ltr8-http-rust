@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
-use ltr8_http::MediaTypeFormat;
+use ltr8_http::{AcceptFormat, MediaTypeFormat, field};
 
 thread_local! {
     /// The allocations, reallocations and bytes asked for, of this thread.
@@ -223,4 +223,74 @@ fn a_write_allocates_only_what_the_sink_grows_by() {
     let mut empty = String::new();
     let ((), count) = counted(|| standard.write(&mut empty, &media_type).unwrap());
     assert_eq!(count, (1, 0, 31));
+}
+
+/// A read of `Accept` makes its list of ranges once, at its size, and each range the two
+/// allocations of a media type's value; a range with a `;` makes the two lists of where its
+/// parameters stand beside them, given back, and one with none makes no list. Its checks, a
+/// refusal of the first range, its text as given and its writes into a sink with room allocate
+/// nothing.
+#[test]
+fn a_read_of_accept_makes_its_list_once_and_its_checks_allocate_nothing() {
+    let standard = AcceptFormat::STANDARD;
+    let (accept, count) = counted(|| standard.read("Text/HTML, , */*;q=0.5, a/b"));
+    let accept = accept.unwrap();
+    assert_eq!(accept.ranges().len(), 3);
+    assert_eq!((count.0, count.1), (1 + 3 * 2 + 2, 0));
+    let many = "a/b,".repeat(100);
+    let (field, count) = counted(|| standard.read(&many));
+    assert_eq!(field.unwrap().ranges().len(), 100);
+    assert_eq!((count.0, count.1), (1 + 100 * 2, 0));
+    let ((), count) = counted(|| {
+        assert!(standard.is_valid("text/html, */*"));
+        assert!(standard.is_valid_media_range("text/html"));
+        assert_eq!(standard.read_str("a/b, c/d"), Ok("a/b, c/d"));
+        assert!(standard.try_read("a b, c/d").is_none());
+        assert!(standard.try_read_media_range("a/b c").is_none());
+        assert!(standard.read("a/b c").is_err());
+        assert!(standard.is_writable(&accept));
+        assert!(standard.is_writable_str("a/b"));
+    });
+    assert_eq!(count, (0, 0, 0));
+    // A refusal after a range was read has made the list and that range, and gives them back.
+    let (refused, count) = counted(|| standard.try_read("a/b, c"));
+    assert!(refused.is_none());
+    assert_eq!((count.0, count.1), (1 + 2, 0));
+    let mut text = String::with_capacity(64);
+    let mut octets = Vec::with_capacity(64);
+    let ((), count) = counted(|| {
+        standard.write(&mut text, &accept).unwrap();
+        standard
+            .write_media_range(&mut octets, &accept.ranges()[1])
+            .unwrap();
+        standard.write_str(&mut text, ", a/b").unwrap();
+    });
+    assert_eq!(count, (0, 0, 0));
+    assert_eq!(text, "text/html, */*;q=0.5, a/b, a/b");
+    assert_eq!(octets, b"*/*;q=0.5");
+}
+
+/// The field grammar's questions allocate nothing, but a quoted string that holds a `quoted-pair`,
+/// whose text is made once.
+#[test]
+fn the_field_grammar_allocates_only_an_unescaped_quoted_string() {
+    let ((), count) = counted(|| {
+        assert!(field::is_token("max-age"));
+        assert_eq!(field::token_end("ab c") + field::ows_start("a  "), 3);
+        assert_eq!(field::list_elements("a, \"b,c\", , d").count(), 3);
+        assert_eq!(field::read_quoted_string("\"a b\"").as_deref(), Ok("a b"));
+        assert!(field::is_quoted_string("\"a\\\"b\""));
+        assert!(field::read_quoted_string("\"a").is_err());
+        assert_eq!(field::read_field_value("a b"), Ok("a b"));
+        assert!(!field::is_field_value(" a"));
+        assert!(field::is_writable_token_or_quoted_string("a b"));
+    });
+    assert_eq!(count, (0, 0, 0));
+    let (read, count) = counted(|| field::read_quoted_string("\"a\\\"b\""));
+    assert_eq!(read.as_deref(), Ok("a\"b"));
+    assert_eq!((count.0, count.1), (1, 0));
+    let mut sink = String::with_capacity(16);
+    let ((), count) = counted(|| field::write_token_or_quoted_string(&mut sink, "a\"b").unwrap());
+    assert_eq!(count, (0, 0, 0));
+    assert_eq!(sink, "\"a\\\"b\"");
 }

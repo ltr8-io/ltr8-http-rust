@@ -368,7 +368,10 @@ impl<'a> MediaTypeFormat<'a> {
 
     /// Reads a text of a length the options admit, then judges the options on the media type.
     fn grammar(&self, text: &[u8]) -> Result<Scanned, Fault> {
-        let scanned = read::scan(text).map_err(|(reason, index)| Fault::Syntax(reason, index))?;
+        let scanned = read::scan(text).map_err(|(kind, index)| {
+            let (reason, index) = kind.media_type(index);
+            Fault::Syntax(reason, index)
+        })?;
         match self.broken(
             scanned.type_(text),
             scanned.subtype(text),

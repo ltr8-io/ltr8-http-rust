@@ -1,11 +1,13 @@
 # ltr8-http — RFC 9110, RFC 6838 and RFC 6839 media types
 
-A Rust library that reads a media type, the value of a `Content-Type` field, strictly.
+A Rust library that reads a media type, the value of a `Content-Type` field, strictly, and an
+`Accept` field and the field grammar of RFC 9110 section 5 they are made of.
 
-`src/read.rs` judges a text in one pass over its octets, `src/media_type.rs` holds `MediaType`
-and its canonical text, `src/format.rs` the format, its options, its reads and writes and the
-judging of a length, `src/sink.rs` the sealed `Sink` a write appends to, `src/error.rs` the
-refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+`src/read.rs` judges a media type or a media range in one pass over its octets,
+`src/media_type.rs` holds `MediaType` and its canonical text, `src/format.rs` the format, its
+options, its reads and writes and the judging of a length, `src/field.rs` the field grammar and the
+list, `src/accept.rs` `Accept`, `MediaRange` and `AcceptFormat`, `src/sink.rs` the sealed `Sink` a
+write appends to, `src/error.rs` the refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
 
 `README.md` is the account a consumer reads.
 
@@ -150,12 +152,16 @@ major version is the project's, released in every port together; a patch is this
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 7 of `lone_surrogates`**, which the port
-  declares it lacks: no `str` of Rust's holds a lone surrogate. The 310 of `octets` run too, since a
-  read takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by family, by format
-  and in all, and so is the README's table of capabilities, so a change of the pin changes them.
-  The 2 cases that state an option below 0 run as refusals of the options, since a `u64` cannot
-  hold one (`the_port_answers_every_case`). A case of an option that the reader does not know fails
+- **Every case of the hub's suite runs and passes, but the 385 of `lone_surrogates`**, which the
+  port declares it lacks: no `str` of Rust's holds a lone surrogate. The 471 of `octets` run too,
+  since a read takes bytes that are no UTF-8, and the 164 of `QUOTED_CHARACTER` but the 20 that are
+  of `lone_surrogates` too, since the writer refuses a value no quoted string holds (`tests/hub`).
+  The counts are asserted by family, 38, by format, 18, and in all, 17,923, and so is the hub
+  README's table of capabilities, so a change of the pin changes them. The 6 cases that state an
+  option a `u64` cannot hold run as refusals of the options
+  (`the_port_answers_every_case`). Each of the formats of the field grammar and of `Accept` is
+  asked by every entry point, of a `str`, an owned text and a slice of a larger one, and every
+  read of a case agrees (`tests/hub/fields.rs`, `tests/hub/accepts.rs`). A case of an option that the reader does not know fails
   (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is found
   (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its text is a
   fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not
@@ -256,9 +262,9 @@ Each is easy to break silently; the test that holds it is named.
   a `compile_fail` doctest.
 - **Every setter, `build`, the builder and the accessors are `const`**, so a `static` holds a
   format that uses every option, and `Default` is `STANDARD`
-  (`a_format_and_a_builder_can_be_constants`). Every public type but the media type is
-  `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the
-  media type is `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
+  (`a_format_and_a_builder_can_be_constants`). Every public type but the values is
+  `Copy`, `Eq` and `Hash` (`every_public_type_but_the_values_is_copy_eq_and_hash`), and the
+  media type, `Accept` and `MediaRange` are `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
   (`a_media_type_is_a_value_of_a_type_of_its_own`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), a refusal has no `source`
@@ -287,6 +293,39 @@ Each is easy to break silently; the test that holds it is named.
   allocates only what its sink grows by, and a check of a write nothing
   (`a_write_allocates_only_what_the_sink_grows_by`,
   `the_text_as_given_a_refusal_and_a_check_allocate_nothing`).
+- **The field grammar reads ASCII alone, and counts bytes**: a `tchar` and a field's whitespace are
+  the RFC's sets and no host class's (`a_tchar_and_the_whitespace_of_a_field_are_ascii_alone`), a
+  run's end and start count bytes past a character beyond ASCII
+  (`the_ends_of_a_run_count_bytes`), each refusal of a quoted string and a field value is its first
+  fault from the left (`a_quoted_string_is_refused_for_its_first_fault`,
+  `a_field_value_is_the_text_itself_or_refused_for_its_first_fault`), a quoted string borrows where
+  it holds no `quoted-pair`, a value written quoted reads back to it, and a refused write appends
+  nothing (`a_value_is_written_as_a_token_or_quoted`,
+  `a_value_no_quoted_string_holds_is_refused_and_nothing_is_written`). A media type's parameter
+  values are spelled by the same code (`spell_token_or_quoted` in `src/field.rs`).
+- **The list is split and not judged**, a `"` opening a quoted string wherever it stands and
+  whitespace beside a comma the list's (`a_list_is_split_into_its_elements`, and
+  `a_backslash_at_the_end_closes_no_quoted_string_of_a_list`, a unit test of `src/field.rs`).
+- **A `q` is the weight wherever it stands, read by the `qvalue` grammar and held in thousandths**,
+  a second refused as a repeated parameter and a quoted one at its quote
+  (`a_weight_is_read_by_the_grammar_of_a_qvalue`,
+  `each_refusal_names_its_reason_and_its_index_into_the_field`). The weight a field gives a media
+  type is its most specific range's, then the first's, RFC 9110's Table 5 as erratum 7138 corrects
+  it (`a_field_gives_a_media_type_the_weight_of_its_most_specific_range`).
+- **An `Accept` is written in its canonical text, which may be longer than the text read**, and a
+  write is held to that length (`a_field_is_written_in_its_canonical_text`,
+  `a_write_is_held_to_the_length_and_a_refused_one_writes_nothing`, and `written` in
+  `tests/hub/accepts.rs`). Its list of ranges is made once, at its size, at the first range read,
+  and its checks allocate nothing
+  (`a_read_of_accept_makes_its_list_once_and_its_checks_allocate_nothing`,
+  `the_field_grammar_allocates_only_an_unescaped_quoted_string`).
+- **The refusals of `Accept` and of the field grammar hold nothing of the text**, each message and
+  `Debug` compared whole (`a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text`,
+  `a_refusal_of_the_field_grammar_says_what_and_where_and_nothing_of_the_text`,
+  `no_refusal_of_accept_or_of_the_field_grammar_shows_the_text`). `AcceptParserError`, its
+  variants, `AcceptReason`, `FieldSyntaxError` and `FieldReason` are `#[non_exhaustive]`, which
+  `compile_fail` doctests hold for the two errors, and `unreachable_patterns` under clippy for the
+  `_` arm of `the_errors_of_accept_and_of_the_field_grammar_may_gain_a_member`.
 - **A caller binds a read and a write of a format as values, and makes its own error at the call**
   (`tests/tie.rs`, `a_caller_makes_its_own_error_holding_its_own_text`). A format shared between
   threads answers as it does alone and does not change

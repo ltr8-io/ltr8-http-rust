@@ -16,6 +16,8 @@ pub struct Case {
     pub options: Map<String, Value>,
     pub asked: Asked,
     pub answer: Answer,
+    /// Whether the case holds a `value` to write, which a writer's reason marks as a capability.
+    pub writes: bool,
 }
 
 pub enum Asked {
@@ -23,10 +25,10 @@ pub enum Asked {
     Text(String),
     /// Octets, which may be no UTF-8.
     Octets(Vec<u8>),
-    /// A text that holds a lone surrogate, which no text of Rust's does.
+    /// A case that holds a lone surrogate anywhere, which no text of Rust's does.
     LoneSurrogates,
-    /// A value to write. No case of the suite holds one, and no media type is made but by a read.
-    Value,
+    /// A value to write, in the shape the hub's README gives the format.
+    Value(Value),
     /// Nothing but to make the format.
     Options,
 }
@@ -35,7 +37,8 @@ pub enum Answer {
     /// The value read, and the text the writer writes for it, which an accepted case holds where
     /// the format writes.
     Accepted(Value, Option<String>),
-    Written,
+    /// The text a value is written as.
+    Written(String),
     Reason(String, Option<usize>),
     Constraint(String),
     Options,
@@ -178,6 +181,9 @@ fn read_case(family: &str, case: Value) -> Result<Case, String> {
     }
     let format = string(take(&mut case, "format")?)?;
     let options = case.remove("options").map_or(Ok(Map::new()), object)?;
+    // A text written as an array of code points, anywhere in the case, marks `lone_surrogates`.
+    let lone = case.values().any(holds_lone);
+    let writes = case.contains_key("value");
     let asked = match (
         case.remove("input"),
         case.remove("octets"),
@@ -185,11 +191,13 @@ fn read_case(family: &str, case: Value) -> Result<Case, String> {
     ) {
         (None, Some(octets), None) => Asked::Octets(base16(&string(octets)?)?),
         (Some(text), None, None) => match text {
-            Value::String(text) => Asked::Text(text),
+            Value::String(text) if !lone => Asked::Text(text),
+            Value::String(_) => Asked::LoneSurrogates,
             points if is_lone(&points) => Asked::LoneSurrogates,
             _ => return Err(format!("{id}: `input` is no text")),
         },
-        (None, None, Some(_)) => Asked::Value,
+        (None, None, Some(_)) if lone => Asked::LoneSurrogates,
+        (None, None, Some(value)) => Asked::Value(value),
         (None, None, None) => Asked::Options,
         _ => return Err(format!("{id} asks two things")),
     };
@@ -211,11 +219,20 @@ fn read_case(family: &str, case: Value) -> Result<Case, String> {
         (
             (None, Some(value), written),
             Asked::Text(_) | Asked::Octets(_) | Asked::LoneSurrogates,
-        ) => Answer::Accepted(value, written.map(string).transpose()?),
-        ((None, None, Some(text)), Asked::Value) => {
-            string(text)?;
-            Answer::Written
-        }
+        ) => Answer::Accepted(
+            value,
+            written
+                .map(|written| match written {
+                    points if is_lone(&points) => Ok(String::new()),
+                    written => string(written),
+                })
+                .transpose()?,
+        ),
+        ((None, None, Some(text)), Asked::Value(_) | Asked::LoneSurrogates) => match text {
+            Value::String(text) => Answer::Written(text),
+            points if is_lone(&points) => Answer::Written(String::new()),
+            other => return Err(format!("{id}: `written` is {other}, no text")),
+        },
         _ => return Err(format!("{id} states no answer, or too many")),
     };
     nothing_left(&case).map_err(|fault| format!("{id}: {fault}"))?;
@@ -225,6 +242,7 @@ fn read_case(family: &str, case: Value) -> Result<Case, String> {
         options,
         asked,
         answer,
+        writes,
     })
 }
 
@@ -302,6 +320,16 @@ fn is_lone(points: &Value) -> bool {
         points.iter().all(|&point| point <= 0x10_FFFF)
             && points.iter().any(|point| (0xD800..0xE000).contains(point))
     })
+}
+
+/// Whether a text written as an array of code points stands anywhere in the value.
+fn holds_lone(value: &Value) -> bool {
+    match value {
+        points @ Value::Array(_) if is_lone(points) => true,
+        Value::Array(values) => values.iter().any(holds_lone),
+        Value::Object(values) => values.values().any(holds_lone),
+        _ => false,
+    }
 }
 
 fn holds_null(value: &Value) -> bool {

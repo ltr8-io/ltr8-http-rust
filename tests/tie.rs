@@ -4,7 +4,10 @@
 //! `(&mut String, &V) -> Result<(), E>`, found by the type and by no name. A caller's own type is
 //! bound through the value function and the write of parts. It uses the public surface alone.
 
-use ltr8_http::{BuildError, MediaType, MediaTypeFormat, MediaTypeParserError};
+use ltr8_http::{
+    Accept, AcceptFormat, AcceptParserError, AcceptReason, BuildError, MediaRange, MediaType,
+    MediaTypeFormat, MediaTypeParserError,
+};
 
 /// The facets a schema gives a media type's type, as a serializer holds them.
 #[derive(Clone, Copy)]
@@ -214,4 +217,97 @@ fn a_bound_read_answers_the_callers_error_holding_its_text() {
     let refused = (binding.write)(&mut sink, &"text/plain".parse().unwrap()).unwrap_err();
     assert_eq!(refused.text, None);
     assert!(sink.is_empty());
+}
+
+/// A caller's error of `Accept`, made at the call as `FieldError` is of a media type.
+#[derive(Debug, PartialEq)]
+struct AcceptError {
+    text: Option<String>,
+    error: AcceptParserError,
+}
+
+type ReadAccept<V> = Box<dyn Fn(&str) -> Result<V, AcceptError>>;
+type WriteAccept<V> = Box<dyn Fn(&mut String, &V) -> Result<(), AcceptError>>;
+
+/// The one read and the one write of an `AcceptFormat` for each type it answers: the field, a
+/// range alone, and the text as given.
+trait BoundAccept: Sized + 'static {
+    fn bind(format: AcceptFormat) -> (ReadAccept<Self>, WriteAccept<Self>);
+}
+
+fn mine(text: Option<&str>) -> impl Fn(AcceptParserError) -> AcceptError + '_ {
+    move |error| AcceptError {
+        text: text.map(str::to_owned),
+        error,
+    }
+}
+
+impl BoundAccept for Accept {
+    fn bind(format: AcceptFormat) -> (ReadAccept<Self>, WriteAccept<Self>) {
+        (
+            Box::new(move |text| format.read(text).map_err(mine(Some(text)))),
+            Box::new(move |sink, accept| format.write(sink, accept).map_err(mine(None))),
+        )
+    }
+}
+
+impl BoundAccept for MediaRange {
+    fn bind(format: AcceptFormat) -> (ReadAccept<Self>, WriteAccept<Self>) {
+        (
+            Box::new(move |text| format.read_media_range(text).map_err(mine(Some(text)))),
+            Box::new(move |sink, range| format.write_media_range(sink, range).map_err(mine(None))),
+        )
+    }
+}
+
+impl BoundAccept for String {
+    fn bind(format: AcceptFormat) -> (ReadAccept<Self>, WriteAccept<Self>) {
+        (
+            Box::new(move |text| {
+                format
+                    .read_str(text)
+                    .map(str::to_owned)
+                    .map_err(mine(Some(text)))
+            }),
+            Box::new(move |sink, text| format.write_str(sink, text).map_err(mine(Some(text)))),
+        )
+    }
+}
+
+fn round_trip_accept<V: BoundAccept + PartialEq + core::fmt::Debug>(
+    format: AcceptFormat,
+    text: &str,
+    value: &V,
+) {
+    let (read, write) = V::bind(format);
+    assert_eq!(read(text).as_ref(), Ok(value));
+    let mut written = String::new();
+    write(&mut written, value).unwrap();
+    assert_eq!(read(&written).as_ref(), Ok(value), "{written}");
+}
+
+#[test]
+fn each_type_of_accept_is_bound_to_one_read_and_one_write_of_a_format() {
+    let format = AcceptFormat::builder().max_length(64).build().unwrap();
+    let given = "text/html;q=0.9, */*;q=0.1";
+    round_trip_accept(format, given, &AcceptFormat::STANDARD.read(given).unwrap());
+    round_trip_accept(format, given, &String::from(given));
+    round_trip_accept(
+        format,
+        "Text/*;Q=0.50",
+        &AcceptFormat::STANDARD
+            .read_media_range("text/*;q=0.5")
+            .unwrap(),
+    );
+    let (read, _) = Accept::bind(format);
+    let refused = read("text/html;q=2").unwrap_err();
+    assert_eq!(refused.text.as_deref(), Some("text/html;q=2"));
+    assert!(matches!(
+        refused.error,
+        AcceptParserError::Syntax {
+            reason: AcceptReason::Weight,
+            index: 12,
+            ..
+        }
+    ));
 }

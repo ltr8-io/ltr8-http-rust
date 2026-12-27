@@ -1,5 +1,7 @@
 //! Reads a media type, as RFC 9110 section 8.3.1 writes it in a `Content-Type` field, its names as
-//! RFC 6838 section 4.2 requires and its structured syntax suffix as RFC 6839 defines it.
+//! RFC 6838 section 4.2 requires and its structured syntax suffix as RFC 6839 defines it; an
+//! `Accept` field and its media ranges, as RFC 9110 section 12.5.1 writes them; and the field
+//! grammar of RFC 9110 section 5 that both are made of.
 //!
 //! - [`MediaType`] is a media type: its type, its subtype, its parameters and its suffix, and the
 //!   canonical text it is written as.
@@ -8,6 +10,13 @@
 //! - [`MediaTypeParserError`] says why a text is refused, and where, by a [`Reason`] and an index,
 //!   or the [`Constraint`] that an option makes.
 //! - [`is_media_type_name`] answers whether a text is a `restricted-name`.
+//! - [`Accept`] is an `Accept` field: its [`MediaRange`]s in the field's order, each with its
+//!   weight in thousandths, and the weight it gives a media type. [`AcceptFormat`] reads one and
+//!   writes one, under a bound on the text's length, and [`AcceptParserError`] says why a text is
+//!   refused, by an [`AcceptReason`] and an index.
+//! - [`field`] answers the questions of the field grammar: a `tchar`, a token, a field name, the
+//!   end of a run, a quoted string, a field value, a value written as a token or quoted, and the
+//!   elements of a list. [`FieldSyntaxError`] says why, by a [`FieldReason`] and an index.
 //!
 //! A text is anything that gives its bytes, a `str` or octets, and an index counts bytes. A limit
 //! on its length counts code points. The library's one dependency is `ltr8-unicode-units`, which
@@ -33,13 +42,19 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod accept;
 mod error;
+pub mod field;
 mod format;
 mod media_type;
 mod read;
 mod sink;
 
-pub use error::{BuildError, Constraint, MediaTypeParserError, Reason};
+pub use accept::{Accept, AcceptFormat, AcceptFormatBuilder, MediaRange};
+pub use error::{
+    AcceptParserError, AcceptReason, BuildError, Constraint, FieldReason, FieldSyntaxError,
+    MediaTypeParserError, Reason,
+};
 pub use format::{MediaTypeFormat, MediaTypeFormatBuilder};
 pub use media_type::{MediaType, Parameters, is_media_type_name};
 pub use sink::Sink;

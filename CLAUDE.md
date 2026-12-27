@@ -3,11 +3,12 @@
 A Rust library that reads a media type, the value of a `Content-Type` field, strictly, and an
 `Accept` field and the field grammar of RFC 9110 section 5 they are made of.
 
-`src/read.rs` judges a media type or a media range in one pass over its octets,
-`src/media_type.rs` holds `MediaType` and its canonical text, `src/format.rs` the format, its
-options, its reads and writes and the judging of a length, `src/field.rs` the field grammar and the
-list, `src/accept.rs` `Accept`, `MediaRange` and `AcceptFormat`, `src/sink.rs` the sealed `Sink` a
-write appends to, `src/error.rs` the refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+`src/read.rs` judges a media type or a media range in one pass over its octets, `src/media_type.rs`
+holds `MediaType` and its canonical text, `src/format.rs` the format, its options, its reads and
+writes and the judging of a length, `src/field.rs` the field grammar and the list, `src/accept.rs`
+`Accept`, `MediaRange` and `AcceptFormat`, `src/sink.rs` the sealed `Sink` a write appends to,
+`src/error.rs` the refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and
+memory.
 
 `README.md` is the account a consumer reads.
 
@@ -158,15 +159,14 @@ Each is easy to break silently; the test that holds it is named.
   of `lone_surrogates` too, since the writer refuses a value no quoted string holds (`tests/hub`).
   The counts are asserted by family, 38, by format, 18, and in all, 17,923, and so is the hub
   README's table of capabilities, so a change of the pin changes them. The 6 cases that state an
-  option a `u64` cannot hold run as refusals of the options
-  (`the_port_answers_every_case`). Each of the formats of the field grammar and of `Accept` is
-  asked by every entry point, of a `str`, an owned text and a slice of a larger one, and every
-  read of a case agrees (`tests/hub/fields.rs`, `tests/hub/accepts.rs`). A case of an option that the reader does not know fails
+  option a `u64` cannot hold run as refusals of the options (`the_port_answers_every_case`). Each of
+  the formats of the field grammar and of `Accept` is asked by every entry point, of a `str`, an
+  owned text and a slice of a larger one, and every read of a case agrees (`tests/hub/fields.rs`,
+  `tests/hub/accepts.rs`). A case of an option that the reader does not know fails
   (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is found
   (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its text is a
   fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not
-  fetched fails
-  (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
+  fetched fails (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
 - **The length is judged first**: a text past a limit, or short of one, is refused for that
   whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong` and the suite's
@@ -252,11 +252,11 @@ Each is easy to break silently; the test that holds it is named.
   looks for no character, no code point's name and no octet written out, and for a cause,
   `a_build_refusal_says_why_and_a_format_shows_its_options`). A refusal of a length carries its
   count and bound, and one by another option its places (`a_refusal_of_a_length_carries_its_bound`).
-- **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the three
-  variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a program
-  cannot make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`:
-  the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_`
-  arm of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
+- **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the
+  three variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a
+  program cannot make one. No test holds the attribute on the three enums. Clippy does, under `-D
+  warnings`: the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`,
+  and the `_` arm of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
   `unreachable_patterns` errors where an enum is exhaustive. A member added to
   `MediaTypeParserError` has to be `Copy`, as the type is. `BuildError`'s field is private, held by
   a `compile_fail` doctest.

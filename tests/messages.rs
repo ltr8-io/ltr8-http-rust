@@ -124,7 +124,8 @@ fn a_refusal_holds_nothing_of_the_text() {
     }
 }
 
-/// A refusal of an option says which, and holds no text, no media type and no number.
+/// A refusal of an option says which, and holds no text and no media type; a refusal of a length
+/// gives its count and its bound.
 #[test]
 fn a_refusal_of_an_option_names_the_option() {
     let longer = MediaTypeFormat::builder().max_length(3).build().unwrap();
@@ -146,6 +147,11 @@ fn a_refusal_of_an_option_names_the_option() {
     assert_eq!(
         format!("{refusal:?}"),
         "Length { constraint: MinLength, count: 3, bound: 50 }"
+    );
+    // One is in the singular.
+    assert_eq!(
+        shorter.read("a").unwrap_err().to_string(),
+        "the text is 1 code point, shorter than min_length, 50"
     );
     let value = |build: ltr8_http::MediaTypeFormatBuilder<'_>, text: &str| {
         build.build().unwrap().read(text).unwrap_err()
@@ -243,10 +249,10 @@ fn a_build_refusal_says_why_and_a_format_shows_its_options() {
 }
 
 /// No path of a refusal shows any of the text: not a character, not the name of one by its code
-/// point, not an octet written out. Each reason and each constraint is reached through the read of a
-/// `str`, of a `String`, of octets, of a range of a larger text and of a format, over texts that
-/// hold a marker and a character beyond ASCII, and what the error shows by each of its formats holds
-/// neither, and has no cause.
+/// point, not an octet written out. Each reason and each constraint is reached through the read of
+/// a `str`, of a `String`, of octets, of a range of a larger text and of a format, over texts that
+/// hold a marker and a character beyond ASCII, and what the error shows by each of its formats
+/// holds neither, and has no cause.
 #[test]
 fn no_path_of_a_refusal_shows_the_text() {
     use std::error::Error;
@@ -330,7 +336,7 @@ fn no_path_of_a_refusal_shows_the_text() {
 #[test]
 fn a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text() {
     let read = |text: &str| AcceptFormat::STANDARD.read(text).unwrap_err();
-    let cases: [(_, &str, &str); 16] = [
+    let cases: [(_, &str, &str); 17] = [
         (
             read("a/b, c"),
             "a media range with no slash, at byte 5",
@@ -415,6 +421,16 @@ fn a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text() {
             read(&"\u{e9}".repeat(1025)),
             "the text is 1025 code points, longer than max_length, 1024",
             "Length { constraint: MaxLength, count: 1025, bound: 1024 }",
+        ),
+        (
+            AcceptFormat::builder()
+                .min_length(5)
+                .build()
+                .unwrap()
+                .read("*")
+                .unwrap_err(),
+            "the text is 1 code point, shorter than min_length, 5",
+            "Length { constraint: MinLength, count: 1, bound: 5 }",
         ),
     ];
     for (error, message, debug) in cases {

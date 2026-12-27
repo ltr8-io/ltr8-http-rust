@@ -29,9 +29,10 @@ use crate::sink::sealed::Append;
 /// `Text/Plain; Charset=UTF-8` and `text/plain;charset="utf-8"` are one. A hash is of the same.
 ///
 /// [`Display`](fmt::Display) writes the canonical text, held to no bound, and a format's
-/// [`write`](MediaTypeFormat::write) writes the same text held to the format's options: the type, `/` and the subtype, then for
-/// each parameter `;`, its name, `=` and its value, written as a token where it is a token and
-/// otherwise as a quoted string whose `"` and `\` are escaped by a `\`, with no whitespace. RFC
+/// [`write`](MediaTypeFormat::write) writes the same text held to the format's options: the type,
+/// `/` and the subtype, then for each parameter `;`, its name, `=` and its value, written as a
+/// token where it is a token and otherwise as a quoted string whose `"` and `\` are escaped by a
+/// `\`, with no whitespace. RFC
 /// 6838 attaches no meaning to the order of parameters, RFC 9110 makes a token equal to its quoted
 /// form, and neither chooses a spelling: this is the library's. It reads back as the same media
 /// type, and is never longer than the text that was read.

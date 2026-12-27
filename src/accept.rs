@@ -316,9 +316,10 @@ fn display(f: &mut fmt::Formatter<'_>, spell: impl Fn(&mut dyn FnMut(&str))) -> 
 /// and the bound is the library's.
 ///
 /// A field is read by the list rule, and each element as
-/// [`read_media_range`](Self::read_media_range) reads one, from the left, each wholly before the next: the first element refused decides, with
-/// an index from the start of the field. Within one element, the `/`, the type, the subtype, then
-/// the parameters from the left, and the weight's value last.
+/// [`read_media_range`](Self::read_media_range) reads one, from the left, each wholly before the
+/// next: the first element refused decides, with an index from the start of the field. Within one
+/// element, the `/`, the type, the subtype, then the parameters from the left, and the weight's
+/// value last.
 ///
 /// A value this format reads is a value it writes, for every option but the bound on the length:
 /// a write chooses one spelling, the canonical text, which may be shorter than `min_length` or, of

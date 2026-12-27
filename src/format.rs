@@ -285,8 +285,8 @@ impl<'a> MediaTypeFormat<'a> {
     ///
     /// Where the text holds a `/` and `slash` and `subtype_end` are not where a read of it would
     /// hand them, or where it holds none and either is not its length: such parts are no parts of
-    /// the text, a fault of the caller's and no refusal. [`is_writable_parts`](Self::is_writable_parts)
-    /// answers `false` for them.
+    /// the text, a fault of the caller's and no refusal.
+    /// [`is_writable_parts`](Self::is_writable_parts) answers `false` for them.
     pub fn write_parts<S: Sink>(
         &self,
         sink: &mut S,
@@ -630,8 +630,9 @@ mod tests {
         }
     }
 
-    /// The length is the text's code points, each ill-formed subpart of UTF-8 one, at the limit, one
-    /// under and one over, for characters of one to four octets and for a subpart of each length.
+    /// The length is the text's code points, each ill-formed subpart of UTF-8 one, at the limit,
+    /// one under and one over, for characters of one to four octets and for a subpart of each
+    /// length.
     #[test]
     fn the_length_is_counted_in_code_points() {
         let format = MediaTypeFormat::builder().min_length(3).max_length(10);

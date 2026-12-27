@@ -81,8 +81,8 @@ fn formats() -> [MediaTypeFormat<'static>; 5] {
     ]
 }
 
-/// Every read of a text, of its octets and of a slice of a larger text answers alike, and the
-/// reads of one format agree: the read, the text as given, the parts, each quiet form and the check.
+/// Every read of a text, of its octets and of a slice of a larger text answers alike, and the reads
+/// of one format agree: the read, the text as given, the parts, each quiet form and the check.
 #[test]
 fn every_read_of_a_text_octets_and_a_slice_answers_alike() {
     let mut random = Random(0x004D_4544_4941);
@@ -340,6 +340,28 @@ fn a_text_is_written_by_its_parts_where_a_read_hands_them() {
         let _ = MediaTypeFormat::STANDARD.write_parts(&mut String::new(), "a/b", 2, 3);
     });
     assert!(caught.is_err(), "parts that are no parts of the text");
+    assert_eq!(sink, "Text/HTML; a=b");
+    // The length is judged before the parts, as the Java judges it: a text over the bound is
+    // refused for its length whatever parts it is given, and nothing panics.
+    let short = MediaTypeFormat::builder().max_length(4).build().unwrap();
+    let refused = short.write_parts(&mut sink, "abcdef/g", 0, 0);
+    assert!(matches!(
+        refused,
+        Err(MediaTypeParserError::Length {
+            constraint: Constraint::MaxLength,
+            count: 8,
+            bound: 4,
+            ..
+        })
+    ));
+    assert!(!short.is_writable_parts("abcdef/g", 0, 0));
+    // A subtype ends where a read ends it, at `;`, a space or the end, and not at a `,`: a part
+    // that ends at a `,` is no part of the text.
+    let caught = std::panic::catch_unwind(|| {
+        let _ = MediaTypeFormat::STANDARD.write_parts(&mut String::new(), "a/b,c", 1, 3);
+    });
+    assert!(caught.is_err(), "a subtype that ends at a comma");
+    assert!(!MediaTypeFormat::STANDARD.is_writable_parts("a/b,c", 1, 3));
     assert_eq!(sink, "Text/HTML; a=b");
 }
 

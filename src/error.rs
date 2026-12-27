@@ -95,7 +95,11 @@ pub enum Constraint {
 ///
 /// ```compile_fail,E0639
 /// use ltr8_http::{Constraint, MediaTypeParserError};
-/// let _ = MediaTypeParserError::Constraint { constraint: Constraint::Types, slash: 4, subtype_end: 9 };
+/// let _ = MediaTypeParserError::Constraint {
+///     constraint: Constraint::Types,
+///     slash: 4,
+///     subtype_end: 9,
+/// };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -178,11 +182,13 @@ impl fmt::Display for MediaTypeParserError {
             } => match constraint {
                 Constraint::MinLength => write!(
                     f,
-                    "the text is {count} code points, shorter than min_length, {bound}"
+                    "the text is {count} {}, shorter than min_length, {bound}",
+                    code_points(*count)
                 ),
                 _ => write!(
                     f,
-                    "the text is {count} code points, longer than max_length, {bound}"
+                    "the text is {count} {}, longer than max_length, {bound}",
+                    code_points(*count)
                 ),
             },
             Self::Constraint { constraint, .. } => f.write_str(match constraint {
@@ -421,11 +427,13 @@ impl fmt::Display for AcceptParserError {
             } => match constraint {
                 Constraint::MinLength => write!(
                     f,
-                    "the text is {count} code points, shorter than min_length, {bound}"
+                    "the text is {count} {}, shorter than min_length, {bound}",
+                    code_points(*count)
                 ),
                 _ => write!(
                     f,
-                    "the text is {count} code points, longer than max_length, {bound}"
+                    "the text is {count} {}, longer than max_length, {bound}",
+                    code_points(*count)
                 ),
             },
         }
@@ -433,6 +441,15 @@ impl fmt::Display for AcceptParserError {
 }
 
 impl Error for AcceptParserError {}
+
+/// The unit of a count, in the singular for one.
+pub(crate) fn code_points(count: u64) -> &'static str {
+    if count == 1 {
+        "code point"
+    } else {
+        "code points"
+    }
+}
 
 /// Options that make no format. Its message says why.
 ///

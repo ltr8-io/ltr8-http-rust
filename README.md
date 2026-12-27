@@ -134,9 +134,12 @@ in the text the write would have appended. That is the one place the read and th
 length judges the spelling, and the canonical text may be shorter than the text read, so a text
 read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points, is written
 `a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
-`read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where its
-parts are not where a read of the text would hand them, a fault of the caller's and no refusal,
-and `is_writable_parts` answers `false` for them. `Display` and `to_string()` are held to no
+`read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where the
+text is of a length the format admits, and either it holds a `/` and `slash` is not its first `/`
+or `subtype_end` is not the first `;`, space or tab after it, or the text's end; or it holds no
+`/` and either is not its length. A text of a length the format refuses is refused for it,
+whatever its parts. Such parts are a fault of the caller's and no refusal, and
+`is_writable_parts` answers `false` for them. `Display` and `to_string()` are held to no
 bound.
 
 **A caller's own error.** Every read and write answers the library's `MediaTypeParserError`, which

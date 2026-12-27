@@ -283,10 +283,12 @@ impl<'a> MediaTypeFormat<'a> {
     ///
     /// # Panics
     ///
-    /// Where the text holds a `/` and `slash` and `subtype_end` are not where a read of it would
-    /// hand them, or where it holds none and either is not its length: such parts are no parts of
-    /// the text, a fault of the caller's and no refusal.
-    /// [`is_writable_parts`](Self::is_writable_parts) answers `false` for them.
+    /// Where the text is of a length the format admits, and either it holds a `/` and `slash` is
+    /// not its first `/` or `subtype_end` is not the first `;`, space or tab after it, or the
+    /// text's end; or it holds no `/` and either is not its length. A text of a length the format
+    /// refuses is refused for it, whatever its parts. Such parts are no parts of the text, a fault
+    /// of the caller's and no refusal. [`is_writable_parts`](Self::is_writable_parts) answers
+    /// `false` for them.
     pub fn write_parts<S: Sink>(
         &self,
         sink: &mut S,

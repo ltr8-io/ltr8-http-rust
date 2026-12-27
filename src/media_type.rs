@@ -7,14 +7,15 @@ use core::iter::FusedIterator;
 use core::str::FromStr;
 
 use crate::error::MediaTypeParserError;
-use crate::parser::MediaTypeParser;
+use crate::format::MediaTypeFormat;
 use crate::read::{self, Scanned, is_token_octet, lower_cmp};
+use crate::sink::sealed::Append;
 
 /// A media type: a type and a subtype, which RFC 6838 names, and the parameters of RFC 9110
 /// section 8.3.1.
 ///
-/// It is made by a read and by nothing else, so it always is one: [`MediaType::parse`], a
-/// [`MediaTypeParser`], or [`FromStr`]. It holds
+/// It is made by a read and by nothing else, so it always is one: a [`MediaTypeFormat`]'s, or
+/// [`FromStr`], which reads as [`MediaTypeFormat::STANDARD`] does. It holds
 ///
 /// - the type and the subtype, in lower case: RFC 6838 makes each case-insensitive;
 /// - the parameters, each a name in lower case and a value, in ascending order of the name, no name
@@ -26,7 +27,8 @@ use crate::read::{self, Scanned, is_token_octet, lower_cmp};
 /// Two media types are equal when their types, subtypes and parameters are equal, so
 /// `Text/Plain; Charset=UTF-8` and `text/plain;charset="utf-8"` are one. A hash is of the same.
 ///
-/// [`Display`](fmt::Display) writes the canonical text: the type, `/` and the subtype, then for
+/// [`Display`](fmt::Display) writes the canonical text, held to no bound, and a format's
+/// [`write`](MediaTypeFormat::write) writes the same text held to the format's options: the type, `/` and the subtype, then for
 /// each parameter `;`, its name, `=` and its value, written as a token where it is a token and
 /// otherwise as a quoted string whose `"` and `\` are escaped by a `\`, with no whitespace. RFC
 /// 6838 attaches no meaning to the order of parameters, RFC 9110 makes a token equal to its quoted
@@ -34,9 +36,9 @@ use crate::read::{self, Scanned, is_token_octet, lower_cmp};
 /// type, and is never longer than the text that was read.
 ///
 /// ```
-/// use ltr8_http::MediaType;
+/// use ltr8_http::MediaTypeFormat;
 ///
-/// let media_type = MediaType::parse("Text/HTML ; Q=\"a\\\"b\"; charset=UTF-8")?;
+/// let media_type = MediaTypeFormat::STANDARD.read("Text/HTML ; Q=\"a\\\"b\"; charset=UTF-8")?;
 /// assert_eq!(media_type.type_(), "text");
 /// assert_eq!(media_type.subtype(), "html");
 /// assert_eq!(media_type.parameter("CHARSET"), Some("utf-8"));
@@ -53,26 +55,6 @@ pub struct MediaType {
 }
 
 impl MediaType {
-    /// Reads a media type, with the default options of [`MediaTypeParser::ANY`]: a text of at most
-    /// 1,024 code points.
-    ///
-    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8. A media
-    /// type is ASCII, so octets beyond it are refused where they stand. A range of a larger text
-    /// is read from a slice of it, and an index counts from the slice's start.
-    ///
-    /// # Errors
-    ///
-    /// The text is no media type, or is longer than 1,024 code points.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MediaTypeParserError> {
-        MediaTypeParser::ANY.parse(text)
-    }
-
-    /// Whether the text is one that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        MediaTypeParser::ANY.is_valid(text)
-    }
-
     /// Makes the value of a text that `scanned` says is a media type.
     pub(crate) fn make(text: &[u8], scanned: Scanned) -> Self {
         let params = || {
@@ -182,28 +164,52 @@ impl MediaType {
         &self.text[from..to]
     }
 
-    fn write(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        out.write_str(self.type_())?;
-        out.write_char('/')?;
-        out.write_str(self.subtype())?;
+    /// Hands each piece of the canonical text to `piece`, in order, so that a write, its length and
+    /// `Display` spell the one text.
+    fn spell(&self, piece: &mut impl FnMut(&str)) {
+        piece(self.type_());
+        piece("/");
+        piece(self.subtype());
         for (name, value) in self.parameters() {
-            out.write_char(';')?;
-            out.write_str(name)?;
-            out.write_char('=')?;
+            piece(";");
+            piece(name);
+            piece("=");
             if !value.is_empty() && value.bytes().all(is_token_octet) {
-                out.write_str(value)?;
+                piece(value);
             } else {
-                out.write_char('"')?;
-                for character in value.chars() {
-                    if matches!(character, '"' | '\\') {
-                        out.write_char('\\')?;
-                    }
-                    out.write_char(character)?;
+                piece("\"");
+                let mut rest = value;
+                while let Some(at) = rest.find(['"', '\\']) {
+                    piece(&rest[..at]);
+                    piece("\\");
+                    piece(&rest[at..=at]);
+                    rest = &rest[at + 1..];
                 }
-                out.write_char('"')?;
+                piece(rest);
+                piece("\"");
             }
         }
-        Ok(())
+    }
+
+    /// The length in bytes of the canonical text, which is ASCII, so its code points too. Nothing
+    /// is spelled.
+    pub(crate) fn written_length(&self) -> usize {
+        let mut length = 0;
+        self.spell(&mut |piece| length += piece.len());
+        length
+    }
+
+    /// Appends the canonical text.
+    pub(crate) fn append<S: Append + ?Sized>(&self, sink: &mut S) {
+        sink.reserve_bytes(self.written_length());
+        self.spell(&mut |piece| sink.append(piece));
+    }
+
+    /// The number of parameters, and where the `/` and the end of the subtype stand in the
+    /// canonical text.
+    pub(crate) fn parts(&self) -> (usize, usize, usize) {
+        let slash = self.type_().len();
+        (self.count(), slash, slash + 1 + self.subtype().len())
     }
 }
 
@@ -239,10 +245,16 @@ impl fmt::Display for MediaType {
     /// Writes the canonical text. A width and a precision act on it as on a `String`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if f.width().is_none() && f.precision().is_none() {
-            return self.write(f);
+            let mut result = Ok(());
+            self.spell(&mut |piece| {
+                if result.is_ok() {
+                    result = f.write_str(piece);
+                }
+            });
+            return result;
         }
         let mut text = String::new();
-        self.write(&mut text)?;
+        self.append(&mut text);
         f.pad(&text)
     }
 }
@@ -268,8 +280,9 @@ impl fmt::Debug for DebugParameters<'_> {
 impl FromStr for MediaType {
     type Err = MediaTypeParserError;
 
+    /// Reads the text as [`MediaTypeFormat::STANDARD`] does.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        MediaTypeFormat::STANDARD.read(text)
     }
 }
 

@@ -33,11 +33,13 @@ ltr8-http = "1.0"
 ## Use
 
 ```rust
-use ltr8_http::{Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason};
+use ltr8_http::{Constraint, MediaType, MediaTypeFormat, MediaTypeParserError, Reason};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // A media type is read to its parts. The type, the subtype and the names are in lower case.
-    let media_type = MediaType::parse("Application/LD+JSON; Profile=\"a b\"; charset=UTF-8")?;
+    // A format reads a media type to its parts. The type, the subtype and the names are in lower
+    // case.
+    let media_type =
+        MediaTypeFormat::STANDARD.read("Application/LD+JSON; Profile=\"a b\"; charset=UTF-8")?;
     assert_eq!(media_type.type_(), "application");
     assert_eq!(media_type.subtype(), "ld+json");
     assert_eq!(media_type.suffix(), Some("json"));
@@ -45,16 +47,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the value of `charset` is in lower case.
     assert_eq!(media_type.parameter("PROFILE"), Some("a b"));
     assert_eq!(media_type.parameter("charset"), Some("utf-8"));
-    // The parameters are in order of their names, and the text is written in one spelling.
+    // The parameters are in order of their names.
     let parameters: Vec<_> = media_type.parameters().collect();
     assert_eq!(parameters, [("charset", "utf-8"), ("profile", "a b")]);
-    assert_eq!(
-        media_type.to_string(),
-        "application/ld+json;charset=utf-8;profile=\"a b\""
-    );
+
+    // The same format writes one, in one spelling, into a `String` or a `Vec<u8>`.
+    let mut text = String::new();
+    MediaTypeFormat::STANDARD.write(&mut text, &media_type)?;
+    assert_eq!(text, "application/ld+json;charset=utf-8;profile=\"a b\"");
+    assert_eq!(media_type.to_string(), text);
 
     // A text that is no media type is refused with a reason and a byte index.
-    let refused = MediaType::parse("text/html; charset").unwrap_err();
+    let refused = MediaTypeFormat::STANDARD.read("text/html; charset").unwrap_err();
     assert!(matches!(
         refused,
         MediaTypeParserError::Syntax { reason: Reason::ParameterName, index: Some(18), .. }
@@ -64,28 +68,117 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "a parameter that is not a name and an equals sign, at byte 18"
     );
 
-    // A parser limits what it reads. Here only JSON, with no parameter, in 64 code points at most.
-    let json = MediaTypeParser::builder()
+    // A format limits what it reads. Here only JSON, with no parameter, in 64 code points at most.
+    static JSON: MediaTypeFormat = match MediaTypeFormat::builder()
         .max_length(64)
         .allow_parameters(false)
         .suffixes(&["json"])
-        .build()?;
-    assert!(json.is_valid("application/vnd.api+json"));
+        .build()
+    {
+        Ok(format) => format,
+        Err(_) => panic!("no such format"),
+    };
+    assert!(JSON.is_valid("application/vnd.api+json"));
     assert!(matches!(
-        json.parse("application/xml"),
+        JSON.read("application/xml"),
         Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. })
     ));
+    // A write is held to the same options.
+    let xml: MediaType = "application/xml".parse()?;
+    assert!(!JSON.is_writable(&xml));
     Ok(())
 }
 ```
 
-### Lists made at run time
+## The format
 
-A parser borrows its lists, so a list made while the program runs has to outlive the parser. Leak
-it once, at the start, and the parser lives as long as the program does:
+A `MediaTypeFormat` is one immutable value that reads a text and writes a media type, under the
+same options. `MediaTypeFormat::STANDARD` is the format of no option, which `Default` answers too;
+`MediaTypeFormat::builder()` makes another, with `min_length`, `max_length`, `allow_parameters`,
+`types` and `suffixes`, and `build()` refuses options that admit nothing with a `BuildError`. A
+format is `Copy`, `Send` and `Sync`, holds nothing of what it read, and is built in a `const`. Its
+accessors, `min_length()`, `max_length()`, `allow_parameters()`, `types()` and `suffixes()`, answer
+the options in force, the defaults included, so a format built again from them is equal to the
+first.
+
+| Method | Answers |
+|---|---|
+| `read(text)` | the media type, a `Result<MediaType, MediaTypeParserError>` |
+| `read_str(text)` | the text as given, borrowed: a `Result<&str, _>`, judged as `read` judges it |
+| `read_value(text, value)` | what the caller's function makes of the text as given and where its `/` and its subtype's end stand, with no media type made |
+| `try_read`, `try_read_str`, `try_read_value` | the same, or `None` where the read refuses: no error is made |
+| `is_valid(text)` | whether `read` reads it |
+| `write(sink, &media_type)` | appends the media type's canonical text to a `String` or a `Vec<u8>` |
+| `write_parts(sink, text, slash, subtype_end)` | appends a text whose parts stand where `read_value` hands them, as it is |
+| `write_str(sink, text)` | appends the text as given, where `read_str` reads it |
+| `is_writable(&media_type)`, `is_writable_parts(text, slash, subtype_end)`, `is_writable_str(text)` | whether the write writes it; it spells nothing and allocates nothing |
+
+A text is anything that gives its bytes, borrowed: a `str`, a `String`, a slice of either, or
+octets that are no UTF-8. A range of a larger text is read from a slice of it, and nothing is
+copied. An index counts bytes from the start of what is given, and stands before a character. The
+same UTF-8 gives the same answer as a `str` and as octets. `read_str` and `read_value` hand the
+text as a `&str`, which an accepted text is, since every media type is ASCII.
+
+Every read of one format reads the same texts, and refuses each with the same error. The value
+function is called once, after the whole text is judged, and never for a text refused. `slash` is
+the index of the `/`, and `subtype_end` the index where the subtype ends, at a `;`, a space, a tab
+or the end.
+
+**What a write writes.** `write` appends the canonical text that `Display` writes, and the
+format's read of it answers an equal media type. A write is held to the format's options: the
+length of the canonical text first, and then `allow_parameters`, `types` and `suffixes`, as a read
+judges them; a refusal by one of those three is a `Constraint` whose `slash` and `subtype_end` are
+in the text the write would have appended. That is the one place the read and the write part: a
+length judges the spelling, and the canonical text may be shorter than the text read, so a text
+read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points, is written
+`a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
+`read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where its
+parts are not where a read of the text would hand them, a fault of the caller's and no refusal,
+and `is_writable_parts` answers `false` for them. `Display` and `to_string()` are held to no
+bound.
+
+**A caller's own error.** Every read and write answers the library's `MediaTypeParserError`, which
+holds nothing of the input. A caller that wants its own makes it at the call, where it holds the
+text, the slice and the format, with `map_err` or a `From` of its own; the function is called for a
+refusal alone, never by a quiet read or a check. The places a refusal by an option carries name the
+type and the subtype in the caller's text:
 
 ```rust
-use ltr8_http::MediaTypeParser;
+use ltr8_http::{MediaType, MediaTypeFormat, MediaTypeParserError};
+
+#[derive(Debug)]
+struct FieldError {
+    text: String,
+    type_: Option<String>,
+    error: MediaTypeParserError,
+}
+
+fn field(text: &str) -> Result<MediaType, FieldError> {
+    static IMAGES: MediaTypeFormat = match MediaTypeFormat::builder().types(&["image"]).build() {
+        Ok(format) => format,
+        Err(_) => panic!("no such format"),
+    };
+    IMAGES.read(text).map_err(|error| FieldError {
+        text: text.to_owned(),
+        type_: match error {
+            MediaTypeParserError::Constraint { slash, .. } => Some(text[..slash].to_owned()),
+            _ => None,
+        },
+        error,
+    })
+}
+
+let refused = field("Text/HTML").unwrap_err();
+assert_eq!((refused.text.as_str(), refused.type_.as_deref()), ("Text/HTML", Some("Text")));
+```
+
+### Lists made at run time
+
+A format borrows its lists, so a list made while the program runs has to outlive the format. Leak
+it once, at the start, and the format lives as long as the program does:
+
+```rust
+use ltr8_http::MediaTypeFormat;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The names come from a file or a flag. They are leaked once, and never freed.
@@ -94,59 +187,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|name| &*Box::leak(name.to_string().into_boxed_str()))
         .collect();
     let types: &'static [&'static str] = Box::leak(names.into_boxed_slice());
-    let parser: MediaTypeParser<'static> = MediaTypeParser::builder().types(types).build()?;
-    assert!(parser.is_valid("image/png"));
-    assert!(!parser.is_valid("audio/ogg"));
+    let format: MediaTypeFormat<'static> = MediaTypeFormat::builder().types(types).build()?;
+    assert!(format.is_valid("image/png"));
+    assert!(!format.is_valid("audio/ogg"));
     Ok(())
 }
 ```
 
-A parser that borrows a list of a function cannot be kept past the function: it cannot be returned,
-stored in a `static` or sent to a thread that outlives it, and the compiler says so.
+A format that borrows a list of a function cannot be kept past the function: it cannot be
+returned, stored in a `static` or sent to a thread that outlives it, and the compiler says so.
 
 ### The media type of a refusal by an option
 
 A refusal by an option holds no media type, since a refusal holds nothing of the text. A program
 that wants the media type reads the text with no option on the media type, and with the same
-`max_length` where the parser raises it, and asks the parser which option it breaks:
+`max_length` where the format raises it, and asks the format whether it writes it:
 
 ```rust
-use ltr8_http::{Constraint, MediaTypeParser};
+use ltr8_http::{Constraint, MediaTypeFormat, MediaTypeParserError};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let parser = MediaTypeParser::builder().max_length(4096).types(&["text"]).build()?;
+    let format = MediaTypeFormat::builder().max_length(4096).types(&["text"]).build()?;
     let text = format!("image/png;a={}", "b".repeat(2000));
-    assert!(parser.parse(&text).is_err());
-    let media_type = MediaTypeParser::builder().max_length(4096).build()?.parse(&text)?;
-    assert_eq!(parser.violation(&media_type), Some(Constraint::Types));
+    assert!(format.read(&text).is_err());
+    let media_type = MediaTypeFormat::builder().max_length(4096).build()?.read(&text)?;
+    assert!(!format.is_writable(&media_type));
+    assert!(matches!(
+        format.write(&mut String::new(), &media_type),
+        Err(MediaTypeParserError::Constraint { constraint: Constraint::Types, .. })
+    ));
     Ok(())
 }
 ```
-
-`violation` judges `allow_parameters`, `types` and `suffixes`, which name a constraint on the
-value. The two lengths are of the text, and a media type has no length to judge.
 
 ## The public surface
 
 | Item | What it is |
 |---|---|
-| `MediaType` | A media type, made only by a read. `type_()`, `subtype()`, `suffix()`, `parameters()`, `parameter(name)`, `Display`, `Eq`, `Hash` |
-| `MediaType::parse(text)`, `MediaType::is_valid(text)`, `FromStr` | The read with the default options, and whether a text is one |
-| `MediaTypeParser`, `MediaTypeParser::builder()`, `MediaTypeParserBuilder`, `MediaTypeParser::ANY` | A reader with options, which the builder sets one at a time: `min_length`, `max_length`, `allow_parameters`, `types`, `suffixes`, and `build()` |
-| `parser.parse(text)`, `parser.is_valid(text)`, `parser.violation(&media_type)` | The read, whether, and the option on a media type that a media type breaks, or none |
-| `MediaTypeParserError`, `Reason`, `Constraint`, `BuildError` | Why a text is refused, which option a text or a media type breaks, and why options make no parser |
-| `is_media_type_name(text)` | Whether a text is RFC 6838 section 4.2's `restricted-name` |
+| `MediaTypeFormat` | The format: `STANDARD`, `builder()`, the accessors, and the reads and writes above. `Copy`, `Eq`, `Hash`, `Debug`, `Default` |
+| `MediaTypeFormatBuilder` | `min_length(n)`, `max_length(n)`, each a `u64`, `allow_parameters(bool)`, `types(&names)`, `suffixes(&names)`, then `build()`, a `Result` |
+| `Sink` | What a write appends to: `String` and `Vec<u8>`, and no other, the trait sealed |
+| `MediaType` | A media type, made only by a read. `type_()`, `subtype()`, `suffix()`, `parameters()`, `parameter(name)`, `Clone`, `Display`, `Eq`, `Hash`, and `FromStr`, the read of `STANDARD` |
 | `Parameters` | The iterator that `parameters()` gives |
-
-A text is anything that gives its bytes, `T: AsRef<[u8]> + ?Sized`: a `str`, a `String`, or octets
-that are no UTF-8. An index counts bytes, and stands before a character. A range of a larger text is
-read from a slice of it, and an index then counts from the slice's start. The library has no read
-that answers nothing where it refuses: `MediaType::parse(text).ok()` is it.
+| `MediaTypeParserError` | `Syntax { reason, index }`, `Length { constraint, count, bound }` or `Constraint { constraint, slash, subtype_end }` |
+| `Reason` | Why a text is no media type |
+| `Constraint` | Which option a text or a media type breaks: `MinLength` and `MaxLength` in a `Length`, the others in a `Constraint` |
+| `BuildError` | Options that make no format, with a message that says why |
+| `is_media_type_name(text)` | Whether a text is RFC 6838 section 4.2's `restricted-name` |
 
 `MediaType` is a type of the library's own, since Rust has no type for a media type, and it holds
-its parts in two allocations. `MediaTypeParser` borrows its lists, so it is `Copy`, and a `static`
-can hold one. A minor version may add a reason or a constraint; a caller that matches every one
-keeps a default arm.
+its parts in two allocations. `MediaTypeFormat` borrows its lists, so it is `Copy`, and a `static`
+can hold one. The error and the enums are `#[non_exhaustive]`: a minor version may add a reason, a
+constraint or a kind, and a caller that matches every one keeps a default arm.
+
+## From 1.0
+
+The parser and the value's reads are gone; each is a call on a format.
+
+| 1.0 | Now |
+|---|---|
+| `MediaType::parse(text)` | `MediaTypeFormat::STANDARD.read(text)`; `FromStr` stays, and is that read |
+| `MediaType::is_valid(text)` | `MediaTypeFormat::STANDARD.is_valid(text)` |
+| `MediaTypeParser`, `MediaTypeParserBuilder` | `MediaTypeFormat`, `MediaTypeFormatBuilder` |
+| `MediaTypeParser::ANY` | `MediaTypeFormat::STANDARD`, or `MediaTypeFormat::default()` |
+| `parser.parse(text)`, `parser.is_valid(text)` | `format.read(text)`, `format.is_valid(text)` |
+| `parser.violation(&media_type)` | `format.is_writable(&media_type)`, and the error of `format.write`, which judges the length too |
+| `.min_length(n)`, `.max_length(n)` of a `usize` | the same of a `u64` |
+| `MediaTypeParserError::Constraint { constraint, bound: Some(n) }` | `MediaTypeParserError::Length { constraint, count, bound: n }` |
+| `MediaTypeParserError::Constraint { constraint, bound: None }` | `MediaTypeParserError::Constraint { constraint, slash, subtype_end }` |
+| `.ok()` of a read | `try_read`, which makes no error |
+| `media_type.to_string()` | the same, held to no bound; `format.write` is held to the format's |
+
+A format given an option as its default is now equal to one where it is unset, since a format
+holds the options in force: `builder().max_length(1024).build()` is `STANDARD`. The message of a
+refusal of a length now gives the count and the bound.
 
 ## What is read
 
@@ -211,30 +325,31 @@ octets one at a time, and an octet beyond ASCII is outside every part of a media
 is refused at its first octet. A name is empty where it holds no octet, so the octet 0xBF alone is
 refused for its character, and 127 letters and 0xBF are 128 code points.
 
-**A refusal of a constraint carries its `bound`.** `Constraint { constraint, bound }`: for
-`min_length` and `max_length` the `bound` is `Some` of the figure the length was held to, in code
-points, the default 1,024 where `max_length` is not set; for every other option it is `None`. It is
-the option's figure and nothing of the text. `MediaTypeParserError` is the base of the two kinds, as
-the enum of every refusal of a parse; a later version may add a kind, so a `match` on it keeps an
-arm for the rest.
+**A refusal of a length carries its count and its bound.** `Length { constraint, count, bound }`:
+the `count` is the text's code points, and the `bound` the figure the length was held to, the
+default 1,024 where `max_length` is not set. A refusal by `allow_parameters`, `types` or `suffixes`
+is `Constraint { constraint, slash, subtype_end }`: the index of the `/` and of the subtype's end,
+so that a caller finds the type and the subtype in its own text. Each is a figure, and nothing of
+the text. `MediaTypeParserError` is the base of the three kinds, as the enum of every refusal of a
+read or a write; a later version may add a kind, so a `match` on it keeps an arm for the rest.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
-the index and the option, and never the text, so it is safe to log. The message says what is wrong
-and where, in bytes. A refusal of a constraint holds no media type: `violation` judges one that a
-caller has.
+the index, the option and its figures, and never the text, so it is safe to log. The message says
+what is wrong and where, in bytes. A refusal by an option holds no media type: a write of one that
+a caller has says whether the format writes it.
 
 ## The limits
 
-A media type of more than 1,024 code points is refused before it is parsed, and a caller can raise
+A media type of more than 1,024 code points is refused before it is read, and a caller can raise
 the limit, to 8,192 at most. A text of more than four times the limit in octets is refused with no
 octet read, and so is one of fewer octets than `min_length`; the rest is counted no further than the
 answer needs. The limit is the library's and no standard's: RFC 9110
-bounds no field value, and RFC 6838 only a name. A longer text takes a parser of one's own.
+bounds no field value, and RFC 6838 only a name. A longer text takes a reader of one's own.
 
 The length is the code points of the text as it is written, its whitespace and its quoting with it,
 each ill-formed subpart of UTF-8 one. It is refused with a message that says `code points`. A
 text of a length the options refuse is refused for that, whatever else is wrong with it, as a
-`Constraint` that has no index. The options are these, and each is unset until it is given.
+`Length` that has no index. The options are these, and each is unset until it is given.
 
 | Option | Admits | Where it is not set |
 |---|---|---|
@@ -244,19 +359,20 @@ text of a length the options refuse is refused for that, whatever else is wrong 
 | `types` | a type that is one of the names, without regard to ASCII case | any type |
 | `suffixes` | a subtype that is one of the names or ends in `+` and one of them | any subtype |
 
-Options make no parser where `types` or `suffixes` is empty, where `max_length` is 0 or above 8,192,
+Options make no format where `types` or `suffixes` is empty, where `max_length` is 0 or above 8,192,
 where `min_length` is above `max_length`, set or by default, where `types` holds a name that is no
 `restricted-name`, or where `suffixes` holds one that is none or holds a `+`. `build()` then gives a
-`BuildError` that says which. A `usize` cannot be below 0, so the options of a negative length that
+`BuildError` that says which. A `u64` cannot be below 0, so the options of a negative length that
 other ports refuse cannot be written.
 
 ```rust
-use ltr8_http::MediaTypeParser;
+use ltr8_http::MediaTypeFormat;
 
 fn main() -> Result<(), ltr8_http::BuildError> {
     // A media type of at most 4,096 code points, past the default of 1,024.
-    let parser = MediaTypeParser::builder().max_length(4096).build()?;
-    assert!(parser.is_valid("text/plain"));
+    let format = MediaTypeFormat::builder().max_length(4096).build()?;
+    assert!(format.is_valid("text/plain"));
+    assert_eq!(format.max_length(), 4096);
     Ok(())
 }
 ```

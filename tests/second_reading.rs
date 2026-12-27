@@ -10,7 +10,7 @@
 mod random;
 
 use ltr8_http::{
-    Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name,
+    Constraint, MediaType, MediaTypeFormat, MediaTypeParserError, Reason, is_media_type_name,
 };
 use random::Random;
 
@@ -364,7 +364,7 @@ fn made(type_: &[u8], subtype: &[u8], mut found: Vec<(String, String)>) -> Value
 
 /// The answer of the library, held to the second reading's, whole.
 fn agrees(text: &[u8]) -> Result<(), String> {
-    let answer = MediaType::parse(text);
+    let answer = MediaTypeFormat::STANDARD.read(text);
     let wanted = second_read(text);
     match (&answer, &wanted) {
         (Ok(media_type), Ok(value)) => {
@@ -402,26 +402,28 @@ fn agrees(text: &[u8]) -> Result<(), String> {
     if !repeated && recognised(text) != wanted.is_ok() {
         return Err(format!("the recogniser answered {}", wanted.is_err()));
     }
-    if MediaType::is_valid(text) != wanted.is_ok() {
+    if MediaTypeFormat::STANDARD.is_valid(text) != wanted.is_ok() {
         return Err("is_valid answered otherwise".into());
     }
     // A text, a range of a larger one, and an owned text read alike.
     let mut larger = b"/;".to_vec();
     larger.extend(text);
     larger.extend(b";/");
-    if MediaType::parse(&larger[2..2 + text.len()]) != answer {
+    if MediaTypeFormat::STANDARD.read(&larger[2..2 + text.len()]) != answer {
         return Err("a range of a larger text reads otherwise".into());
     }
     if let Ok(string) = std::str::from_utf8(text) {
-        if MediaType::parse(string) != answer || string.parse::<MediaType>() != answer {
+        if MediaTypeFormat::STANDARD.read(string) != answer || string.parse::<MediaType>() != answer
+        {
             return Err("a str reads otherwise".into());
         }
     }
     // What is written reads back as the same media type, written the same, and is no longer.
     if let Ok(media_type) = &answer {
         let written = media_type.to_string();
-        let again =
-            MediaType::parse(&written).map_err(|e| format!("{written} does not read: {e:?}"))?;
+        let again = MediaTypeFormat::STANDARD
+            .read(&written)
+            .map_err(|e| format!("{written} does not read: {e:?}"))?;
         if again != *media_type || again.to_string() != written || written.len() > text.len() {
             return Err(format!(
                 "{written} reads as {again:?}, from {} octets",
@@ -696,7 +698,7 @@ fn a_name_is_what_a_type_is() {
         as_type.extend(b"/b");
         let type_ok = text.is_empty() || text.contains(&b'/') || text.as_slice() == b"*";
         // A type that is judged as one is refused for what it is, not for what follows it.
-        let read = MediaType::parse(&as_type);
+        let read = MediaTypeFormat::STANDARD.read(&as_type);
         if !type_ok {
             assert_eq!(name, read.is_ok(), "{text:?}: {read:?}");
         } else if name {
@@ -757,12 +759,12 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         let allow = [None, Some(true), Some(false)][random.below(3)];
         let min = (random.below(3) == 0).then(|| random.below(20));
         let max = (random.below(3) == 0).then(|| 1 + random.below(30));
-        let mut builder = MediaTypeParser::builder();
+        let mut builder = MediaTypeFormat::builder();
         if let Some(min) = min {
-            builder = builder.min_length(min);
+            builder = builder.min_length(min as u64);
         }
         if let Some(max) = max {
-            builder = builder.max_length(max);
+            builder = builder.max_length(max as u64);
         }
         if let Some(allow) = allow {
             builder = builder.allow_parameters(allow);
@@ -773,17 +775,17 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         if let Some(suffixes) = &suffixes {
             builder = builder.suffixes(suffixes);
         }
-        // A suffix list that holds no suffix of a restricted-name, or a `+`, makes no parser.
+        // A suffix list that holds no suffix of a restricted-name, or a `+`, makes no format.
         let suffix_ok = suffixes
             .as_ref()
             .is_none_or(|list| list.iter().all(|name| !name.contains('+')));
         let wanted_to_build = suffix_ok
             && min.zip(max).is_none_or(|(min, max)| min <= max)
             && min.is_none_or(|min| min <= max.unwrap_or(1024));
-        let parser = match builder.build() {
-            Ok(parser) => {
+        let format = match builder.build() {
+            Ok(format) => {
                 assert!(wanted_to_build);
-                parser
+                format
             }
             Err(_) => {
                 assert!(!wanted_to_build);
@@ -793,40 +795,58 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         for text in texts {
             asked += 1;
             let wanted = judged(text, min, max, allow, types.as_deref(), suffixes.as_deref());
-            let answer = parser.parse(text);
+            let answer = format.read(text);
             match (&answer, &wanted) {
                 (Ok(_), Ok(())) => {}
-                (Err(MediaTypeParserError::Constraint { constraint, .. }), Err(Err(wanted)))
-                    if constraint == wanted => {}
+                (
+                    Err(
+                        MediaTypeParserError::Length { constraint, .. }
+                        | MediaTypeParserError::Constraint { constraint, .. },
+                    ),
+                    Err(Err(wanted)),
+                ) if constraint == wanted => {}
                 (
                     Err(MediaTypeParserError::Syntax { reason, index, .. }),
                     Err(Ok((wanted, at))),
                 ) if reason == wanted && index == at => {}
                 _ => panic!(
-                    "{:?} under {parser:?}: {answer:?}, expected {wanted:?}",
+                    "{:?} under {format:?}: {answer:?}, expected {wanted:?}",
                     String::from_utf8_lossy(text)
                 ),
             }
-            assert_eq!(parser.is_valid(text), wanted.is_ok());
-            if let Ok(media_type) = MediaTypeParser::builder().build().unwrap().parse(text) {
-                // The judgement of a value is the options on the media type, never the length.
+            assert_eq!(format.is_valid(text), wanted.is_ok());
+            if let Ok(media_type) = MediaTypeFormat::builder().build().unwrap().read(text) {
+                // A write judges the canonical text it would append, by its length and then the
+                // options on the media type, as a read of that text would.
+                let canonical = media_type.to_string();
                 let by_value = match judged(
-                    text,
-                    None,
-                    None,
+                    canonical.as_bytes(),
+                    min,
+                    max,
                     allow,
                     types.as_deref(),
                     suffixes.as_deref(),
                 ) {
                     Err(Err(constraint)) => Some(constraint),
-                    _ => None,
+                    Err(Ok(refusal)) => panic!("the canonical text {canonical} is {refusal:?}"),
+                    Ok(()) => None,
+                };
+                let mut sink = String::new();
+                let written = match format.write(&mut sink, &media_type) {
+                    Ok(()) => None,
+                    Err(
+                        MediaTypeParserError::Length { constraint, .. }
+                        | MediaTypeParserError::Constraint { constraint, .. },
+                    ) => Some(constraint),
+                    Err(other) => panic!("a write of a media type is {other:?}"),
                 };
                 assert_eq!(
-                    parser.violation(&media_type),
+                    written,
                     by_value,
-                    "{:?} under {parser:?}",
+                    "{:?} under {format:?}",
                     String::from_utf8_lossy(text)
                 );
+                assert_eq!(format.is_writable(&media_type), by_value.is_none());
             }
         }
     }

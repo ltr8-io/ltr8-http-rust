@@ -8,8 +8,8 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::str::FromStr;
 
 use ltr8_http::{
-    BuildError, Constraint, MediaType, MediaTypeParser, MediaTypeParserBuilder,
-    MediaTypeParserError, Parameters, Reason,
+    BuildError, Constraint, MediaType, MediaTypeFormat, MediaTypeFormatBuilder,
+    MediaTypeParserError, Parameters, Reason, Sink,
 };
 
 fn everywhere<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe + Debug>() {}
@@ -17,8 +17,8 @@ fn everywhere<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe + Debug>() {}
 #[test]
 fn the_types_are_send_sync_unwind_safe_and_debug() {
     everywhere::<MediaType>();
-    everywhere::<MediaTypeParser<'static>>();
-    everywhere::<MediaTypeParserBuilder<'static>>();
+    everywhere::<MediaTypeFormat<'static>>();
+    everywhere::<MediaTypeFormatBuilder<'static>>();
     everywhere::<MediaTypeParserError>();
     everywhere::<BuildError>();
     everywhere::<Reason>();
@@ -30,8 +30,8 @@ fn copy_eq_hash<T: Copy + Eq + Hash>() {}
 
 #[test]
 fn every_public_type_but_the_media_type_is_copy_eq_and_hash() {
-    copy_eq_hash::<MediaTypeParser<'static>>();
-    copy_eq_hash::<MediaTypeParserBuilder<'static>>();
+    copy_eq_hash::<MediaTypeFormat<'static>>();
+    copy_eq_hash::<MediaTypeFormatBuilder<'static>>();
     copy_eq_hash::<MediaTypeParserError>();
     copy_eq_hash::<BuildError>();
     copy_eq_hash::<Reason>();
@@ -47,51 +47,81 @@ fn a_media_type_is_a_value_of_a_type_of_its_own() {
     assert_ne!(TypeId::of::<MediaType>(), TypeId::of::<&str>());
 }
 
-/// The reads give a `Result` of the media type and of the one error type, which is not wrapped.
+/// The reads and the writes give a `Result` of the media type and of the one error type, which is
+/// not wrapped, and the quiet reads an `Option`.
 #[test]
 fn a_read_gives_the_media_type_or_the_error_itself() {
-    let parser = MediaTypeParser::builder().build().unwrap();
-    let _: Result<MediaType, MediaTypeParserError> = MediaType::parse("a/b");
-    let _: Result<MediaType, MediaTypeParserError> = parser.parse(b"a/b");
+    let format = MediaTypeFormat::builder().build().unwrap();
+    let _: Result<MediaType, MediaTypeParserError> = MediaTypeFormat::STANDARD.read("a/b");
+    let _: Result<MediaType, MediaTypeParserError> = format.read(b"a/b");
     let _: Result<MediaType, MediaTypeParserError> = "a/b".parse::<MediaType>();
-    let _: Result<MediaTypeParser<'_>, BuildError> = MediaTypeParser::builder().build();
-    let _: bool = MediaType::is_valid("a/b");
-    let _: bool = parser.is_valid(b"a/b");
-    let _: Option<Constraint> = parser.violation(&MediaType::parse("a/b").unwrap());
+    let _: Result<MediaTypeFormat<'_>, BuildError> = MediaTypeFormat::builder().build();
+    let _: Result<&str, MediaTypeParserError> = format.read_str("a/b");
+    let _: Result<usize, MediaTypeParserError> = format.read_value("a/b", |_, slash, _| slash);
+    let _: Option<MediaType> = format.try_read("a/b");
+    let _: Option<&str> = format.try_read_str(b"a/b");
+    let _: Option<usize> = format.try_read_value("a/b", |_, _, end| end);
+    let _: bool = MediaTypeFormat::STANDARD.is_valid("a/b");
+    let _: bool = format.is_valid(b"a/b");
+    let media_type = MediaTypeFormat::STANDARD.read("a/b").unwrap();
+    let mut sink = String::new();
+    let _: Result<(), MediaTypeParserError> = format.write(&mut sink, &media_type);
+    let _: Result<(), MediaTypeParserError> = format.write_str(&mut Vec::new(), "a/b");
+    let _: Result<(), MediaTypeParserError> = format.write_parts(&mut sink, "a/b", 1, 3);
+    let _: bool = format.is_writable(&media_type);
+    let _: bool = format.is_writable_str("a/b");
+    let _: bool = format.is_writable_parts("a/b", 1, 3);
     let text = String::from("a/b");
-    assert_eq!(MediaType::parse(&text), MediaType::parse("a/b"));
-    assert_eq!(MediaType::parse(text.as_bytes()), MediaType::parse("a/b"));
     assert_eq!(
-        MediaType::parse(&text.clone().into_bytes()),
-        MediaType::parse("a/b")
+        MediaTypeFormat::STANDARD.read(&text),
+        MediaTypeFormat::STANDARD.read("a/b")
     );
-    assert_eq!(MediaType::parse(&b"a/b"), MediaType::parse("a/b"));
-    // `.ok()` is the read that answers nothing where it refuses.
-    assert!(MediaType::parse("a").ok().is_none());
+    assert_eq!(
+        MediaTypeFormat::STANDARD.read(text.as_bytes()),
+        MediaTypeFormat::STANDARD.read("a/b")
+    );
+    assert_eq!(
+        MediaTypeFormat::STANDARD.read(&text.clone().into_bytes()),
+        MediaTypeFormat::STANDARD.read("a/b")
+    );
+    assert_eq!(
+        MediaTypeFormat::STANDARD.read(&b"a/b"),
+        MediaTypeFormat::STANDARD.read("a/b")
+    );
+    assert!(MediaTypeFormat::STANDARD.try_read("a").is_none());
+}
+
+fn sink<S: Sink>() {}
+
+/// A write appends to a `String` or to octets.
+#[test]
+fn a_write_appends_to_a_string_or_to_octets() {
+    sink::<String>();
+    sink::<Vec<u8>>();
 }
 
 /// A refusal is one error with no source, and so is a failed build.
 #[test]
 fn a_refusal_is_one_error_with_no_source() {
-    let error = MediaType::parse("a").unwrap_err();
+    let error = MediaTypeFormat::STANDARD.read("a").unwrap_err();
     assert!(error.source().is_none());
     let error: &dyn Error = &error;
     assert_eq!(
         error.to_string(),
         "no slash between the type and the subtype"
     );
-    let build = MediaTypeParser::builder()
+    let build = MediaTypeFormat::builder()
         .max_length(0)
         .build()
         .unwrap_err();
     assert!(Error::source(&build).is_none());
 }
 
-/// A parser is a constant, and a `static` holds one that uses every option, since each setter and
+/// A format is a constant, and a `static` holds one that uses every option, since each setter and
 /// `build` are `const` and a list is a slice.
 #[test]
-fn a_parser_and_a_builder_can_be_constants() {
-    static EVERY: MediaTypeParser<'static> = match MediaTypeParser::builder()
+fn a_format_and_a_builder_can_be_constants() {
+    static EVERY: MediaTypeFormat<'static> = match MediaTypeFormat::builder()
         .min_length(3)
         .max_length(100)
         .allow_parameters(false)
@@ -99,25 +129,27 @@ fn a_parser_and_a_builder_can_be_constants() {
         .suffixes(&["json"])
         .build()
     {
-        Ok(parser) => parser,
+        Ok(format) => format,
         Err(_) => panic!("options that admit something"),
     };
-    const BUILDER: MediaTypeParserBuilder<'static> = MediaTypeParser::builder().max_length(8);
+    const BUILDER: MediaTypeFormatBuilder<'static> = MediaTypeFormat::builder().max_length(8);
     assert!(EVERY.is_valid("text/a+json"));
     assert!(!EVERY.is_valid("text/a+xml"));
     assert!(BUILDER.build().unwrap().is_valid("a/b"));
-    const ANY: MediaTypeParser<'static> = MediaTypeParser::ANY;
-    assert!(ANY.is_valid("a/b"));
+    const STANDARD: MediaTypeFormat<'static> = MediaTypeFormat::STANDARD;
+    assert!(STANDARD.is_valid("a/b"));
+    assert_eq!(MediaTypeFormat::default(), STANDARD);
 }
 
 /// The enums may gain a member, which a program cannot match without an arm for the rest.
 #[test]
 fn the_errors_and_their_enums_may_gain_a_member() {
-    let error = MediaType::parse("a/b;c").unwrap_err();
+    let error = MediaTypeFormat::STANDARD.read("a/b;c").unwrap_err();
     match error {
         MediaTypeParserError::Syntax { reason, index, .. } => {
             assert_eq!((reason, index), (Reason::ParameterName, Some(5)));
         }
+        MediaTypeParserError::Length { .. } => panic!("a length"),
         MediaTypeParserError::Constraint { .. } => panic!("a constraint"),
         _ => panic!("another refusal"),
     }

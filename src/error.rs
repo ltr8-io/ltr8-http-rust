@@ -52,7 +52,9 @@ pub enum Reason {
     DuplicateParameter,
 }
 
-/// The option that a text or a media type breaks.
+/// The option that a text or a media type breaks: a bound on the text's length, which a
+/// [`MediaTypeParserError::Length`] names, or an option on the media type, which a
+/// [`MediaTypeParserError::Constraint`] names.
 ///
 /// A minor version may add a constraint; a caller that matches every one keeps a default arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,15 +72,16 @@ pub enum Constraint {
     Suffixes,
 }
 
-/// Every refusal of a parse: a text refused, or a text or a media type that a parser's options
-/// refuse.
+/// A text refused, or a text or a media type that a format's options refuse: what every read and
+/// write of a [`MediaTypeFormat`](crate::MediaTypeFormat) answers when it refuses.
 ///
-/// A refusal holds nothing of the text, so it is safe to log, and a constraint's refusal holds no
-/// media type: [`MediaTypeParser::violation`](crate::MediaTypeParser::violation) judges one that
-/// the caller holds.
+/// It holds nothing of the text or of the media type, so it is safe to log: a reason and an index,
+/// which bound was broken with the length counted and the bound, or which option was broken with
+/// where the type and the subtype end. A caller that wants an error of its own makes it from this
+/// one at the call, with `map_err` or a `From` of its own, where it holds the text and the format.
 ///
-/// Both variants are `#[non_exhaustive]`, so that a member can be added to either, if it is
-/// `Copy`, as the type is, and a program cannot make one:
+/// Each variant is `#[non_exhaustive]`, so that a member can be added to it, if it is `Copy`, as
+/// the type is, and a program cannot make one:
 ///
 /// ```compile_fail,E0639
 /// use ltr8_http::{MediaTypeParserError, Reason};
@@ -87,30 +90,55 @@ pub enum Constraint {
 ///
 /// ```compile_fail,E0639
 /// use ltr8_http::{Constraint, MediaTypeParserError};
-/// let _ = MediaTypeParserError::Constraint { constraint: Constraint::Types, bound: None };
+/// let _ = MediaTypeParserError::Length { constraint: Constraint::MaxLength, count: 2, bound: 1 };
+/// ```
+///
+/// ```compile_fail,E0639
+/// use ltr8_http::{Constraint, MediaTypeParserError};
+/// let _ = MediaTypeParserError::Constraint { constraint: Constraint::Types, slash: 4, subtype_end: 9 };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MediaTypeParserError {
     /// The text is no media type.
+    ///
+    /// A read gives it, and a write of a text ([`write_str`](crate::MediaTypeFormat::write_str),
+    /// [`write_parts`](crate::MediaTypeFormat::write_parts)), which judges the text as a read does.
+    /// A write of a media type never gives it.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: Reason,
-        /// Where, in bytes from the start of what was read, which stands before a character.
+        /// Where, in bytes from the start of the text given, which stands before a character.
         /// Only [`Reason::NoSlash`] has none.
         index: Option<usize>,
     },
-    /// The text is of a length that the parser's options refuse, whatever else is wrong with it,
-    /// or it is a media type that they refuse.
+    /// The text read, or the text a write would append, is of a length that the format's options
+    /// refuse, whatever else is wrong with it.
+    #[non_exhaustive]
+    Length {
+        /// Which bound is broken: [`Constraint::MinLength`] or [`Constraint::MaxLength`].
+        constraint: Constraint,
+        /// The length, in code points: of the text a read was given, counted only for this
+        /// error, or of the text a write would have appended.
+        count: u64,
+        /// The bound in force, in code points: the format's `min_length` or `max_length`.
+        bound: u64,
+    },
+    /// The text is a media type that the format's options refuse, or the media type a write was
+    /// given is one: [`Constraint::AllowParameters`], [`Constraint::Types`] or
+    /// [`Constraint::Suffixes`].
     #[non_exhaustive]
     Constraint {
         /// The option that is broken.
         constraint: Constraint,
-        /// The figure the text's length was held to, in code points, for `min_length` and
-        /// `max_length`; `None` for every other option. It is the option's figure, and nothing
-        /// of the text.
-        bound: Option<usize>,
+        /// Where the `/` stands, in bytes from the start of the text read or written: of a write
+        /// of a media type, of the canonical text the write would have appended. The type is the
+        /// text before it.
+        slash: usize,
+        /// Where the subtype ends, in the same bytes: the subtype is the text after the `/` and
+        /// before this, and the parameters the text from here.
+        subtype_end: usize,
     },
 }
 
@@ -143,14 +171,26 @@ impl fmt::Display for MediaTypeParserError {
                     None => Ok(()),
                 }
             }
+            Self::Length {
+                constraint,
+                count,
+                bound,
+            } => match constraint {
+                Constraint::MinLength => write!(
+                    f,
+                    "the text is {count} code points, shorter than min_length, {bound}"
+                ),
+                _ => write!(
+                    f,
+                    "the text is {count} code points, longer than max_length, {bound}"
+                ),
+            },
             Self::Constraint { constraint, .. } => f.write_str(match constraint {
-                Constraint::MinLength => "the text is shorter than min_length code points",
-                Constraint::MaxLength => "the text is longer than max_length code points",
                 Constraint::AllowParameters => {
                     "the media type has a parameter, which allow_parameters refuses"
                 }
                 Constraint::Types => "the type is none of the types",
-                Constraint::Suffixes => "the subtype has no suffix that is one of the suffixes",
+                _ => "the subtype has no suffix that is one of the suffixes",
             }),
         }
     }
@@ -158,7 +198,7 @@ impl fmt::Display for MediaTypeParserError {
 
 impl Error for MediaTypeParserError {}
 
-/// Options that make no parser. Its message says why.
+/// Options that make no format. Its message says why.
 ///
 /// Its field is private, so that a program cannot make one, and a reason can be added:
 ///

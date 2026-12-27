@@ -2,9 +2,10 @@
 
 A Rust library that reads a media type, the value of a `Content-Type` field, strictly.
 
-`src/read.rs` judges a text in one pass over its octets, `src/media_type.rs` holds `MediaType`,
-`src/parser.rs` the parser, its options and the judging of a length, `src/error.rs` the refusals,
-and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+`src/read.rs` judges a text in one pass over its octets, `src/media_type.rs` holds `MediaType`
+and its canonical text, `src/format.rs` the format, its options, its reads and writes and the
+judging of a length, `src/sink.rs` the sealed `Sink` a write appends to, `src/error.rs` the
+refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
 
 `README.md` is the account a consumer reads.
 
@@ -26,7 +27,8 @@ Five rules are the project's:
   `MediaType` is a struct of the library's. A text is anything that gives its bytes. The library
   judges every octet itself and never calls a host function that reads more than the RFCs do.
 - **A read refuses with a typed error** that carries a stable reason and an index, or the option
-  broken. They are the contract between ports; the message is this port's own. No read panics.
+  broken and its figures. They are the contract between ports; the message is this port's own. No
+  read panics, and no write but `write_parts` of parts that are no parts of its text.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-http#N` and never close: an issue that names ports is closed at the hub, when
   its fix is released in every port it names. No issue is opened here, and no pull request is taken
@@ -152,7 +154,7 @@ Each is easy to break silently; the test that holds it is named.
   declares it lacks: no `str` of Rust's holds a lone surrogate. The 310 of `octets` run too, since a
   read takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by family, by format
   and in all, and so is the README's table of capabilities, so a change of the pin changes them.
-  The 2 cases that state an option below 0 run as refusals of the options, since a `usize` cannot
+  The 2 cases that state an option below 0 run as refusals of the options, since a `u64` cannot
   hold one (`the_port_answers_every_case`). A case of an option that the reader does not know fails
   (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is found
   (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its text is a
@@ -165,7 +167,7 @@ Each is easy to break silently; the test that holds it is named.
   `choice-length-limit`). It counts code points, each ill-formed subpart of UTF-8 one, by
   ltr8-unicode-units, which reads no more of the text than the answer needs: none of one of more
   than four times the limit in octets (`the_length_is_counted_in_code_points`, a unit test of
-  `src/parser.rs`, and `a_text_of_any_size_is_refused_for_its_size_alone`, a text of 1 GiB of
+  `src/format.rs`, and `a_text_of_any_size_is_refused_for_its_size_alone`, a text of 1 GiB of
   zeros, which holds the verdict for a text of that size and not that no octet was read). A text of
   at most 8,192 code points is of at most 32,768 octets, but a parameter begins only after octets
   that the read has accepted, which are ASCII and one code point each, so none begins past 8,192
@@ -179,18 +181,23 @@ Each is easy to break silently; the test that holds it is named.
   ill-formed subpart, as one (`a_length_counts_code_points_and_not_octets`, with a character of
   each width and a subpart of each length, at each limit and one either side, and
   `a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
-- **Options that are not allowed or admit nothing make no parser**, with the message that says
-  which, and options that admit something do (`options_that_admit_nothing_make_no_parser`,
-  `options_that_admit_something_make_a_parser`). A setter called twice keeps the second
-  (`an_option_given_twice_keeps_the_second`).
+- **Options that are not allowed or admit nothing make no format**, with the message that says
+  which, and options that admit something do (`options_that_admit_nothing_make_no_format`,
+  `options_that_admit_something_make_a_format`). A setter called twice keeps the second, and an
+  option given as its default makes `STANDARD` (`an_option_given_twice_keeps_the_second`). The
+  accessors answer the options in force, so a format built again from them is equal to it
+  (`a_format_built_again_from_its_accessors_is_equal_to_it`).
 - **The options on the media type are judged in the order `allow_parameters`, `types`,
-  `suffixes`**, after the text is read, and a value is judged by them and never by the length
+  `suffixes`**, after the text is read, and a write judges the length of the canonical text first
+  and then them, with the places of its type and subtype in the text it would have appended
   (`the_options_on_the_media_type_are_judged_in_their_order`,
-  `a_value_is_judged_by_the_options_on_a_media_type_and_not_by_the_length`).
+  `a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type`, the suite's
+  `Constraint` cases through `judge_value` in `tests/hub`, and
+  `options_are_judged_as_a_second_reading_judges_them`).
   `types` and `suffixes` compare without ASCII case, and a suffix ends a subtype after a `+` alone
   (`types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_plus`,
   `allow_parameters_false_admits_a_media_type_with_no_parameter`). A list is a set, and a caller's
-  list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_parser`).
+  list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_format`).
 - **The faults are met in the order of the contract**: the `/`, a media range, the type by length
   and then characters, the subtype the same, then each parameter wholly before the next, its value
   before its name is found to repeat, which is before whatever follows the value (the suite's
@@ -237,8 +244,9 @@ Each is easy to break silently; the test that holds it is named.
   `a_refusal_holds_nothing_of_the_text`, `a_refusal_of_an_option_names_the_option`,
   `no_path_of_a_refusal_shows_the_text`, which reaches each reason and constraint by every read and
   looks for no character, no code point's name and no octet written out, and for a cause,
-  `a_build_refusal_says_why_and_a_parser_shows_its_options`).
-- **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the two
+  `a_build_refusal_says_why_and_a_format_shows_its_options`). A refusal of a length carries its
+  count and bound, and one by another option its places (`a_refusal_of_a_length_carries_its_bound`).
+- **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the three
   variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a program
   cannot make one. No test holds the attribute on the three enums. Clippy does, under `-D warnings`:
   the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`, and the `_`
@@ -246,8 +254,9 @@ Each is easy to break silently; the test that holds it is named.
   `unreachable_patterns` errors where an enum is exhaustive. A member added to
   `MediaTypeParserError` has to be `Copy`, as the type is. `BuildError`'s field is private, held by
   a `compile_fail` doctest.
-- **Every setter, `build` and the builder are `const`**, so a `static` holds a parser that uses
-  every option (`a_parser_and_a_builder_can_be_constants`). Every public type but the media type is
+- **Every setter, `build`, the builder and the accessors are `const`**, so a `static` holds a
+  format that uses every option, and `Default` is `STANDARD`
+  (`a_format_and_a_builder_can_be_constants`). Every public type but the media type is
   `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the
   media type is `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
   (`a_media_type_is_a_value_of_a_type_of_its_own`).
@@ -263,6 +272,25 @@ Each is easy to break silently; the test that holds it is named.
   whose test of the bytes holds the README's figure of memory, and the ceiling of 56 KB for a text
   of 8,192 code points that is of 32,768 octets,
   `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
+- **Every read of a format agrees**: `read`, `read_str`, `read_value`, the three quiet forms and
+  `is_valid`, of a `str`, a `String`, octets and a slice of a larger text, and the value function
+  is called once and never for a refusal (`every_read_of_a_text_octets_and_a_slice_answers_alike`,
+  `the_value_function_is_handed_the_parts_once`, and `ask` in `tests/hub`, for every case).
+- **What a format reads it writes, to an equal media type, but where a length judges the canonical
+  spelling**, and a refused write appends nothing
+  (`what_a_format_reads_it_writes_but_where_min_length_judges_the_spelling`,
+  `a_write_is_held_to_the_bounds_and_a_refused_one_writes_nothing`, and `accepted_asks` in
+  `tests/hub`, which writes every accepted case into a `String` and a `Vec<u8>`). `read_str` and
+  `write_str`, and `read_value` and `write_parts`, go both ways under every option
+  (`the_text_as_given_is_written_where_it_is_read`,
+  `a_text_is_written_by_its_parts_where_a_read_hands_them`, and `accepted_asks`). A write
+  allocates only what its sink grows by, and a check of a write nothing
+  (`a_write_allocates_only_what_the_sink_grows_by`,
+  `the_text_as_given_a_refusal_and_a_check_allocate_nothing`).
+- **A caller binds a read and a write of a format as values, and makes its own error at the call**
+  (`tests/tie.rs`, `a_caller_makes_its_own_error_holding_its_own_text`). A format shared between
+  threads answers as it does alone and does not change
+  (`a_format_is_shared_between_threads_and_does_not_change`).
 - **The suite's reader refuses what the contract says it must fail**: an option of a name,
   a reason where a format answers whether, and an unknown member of an answer
   (`a_case_of_a_name_with_an_option_or_a_reason_fails`, `an_unknown_member_of_an_answer_fails`).

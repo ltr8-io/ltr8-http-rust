@@ -1,6 +1,6 @@
 //! Measures reads at a size: `measure <what> <octets>`, where `what` is one of the names below. Run
 //! it in release mode, under `/usr/bin/time -l` on macOS or `-v` on Linux for the peak memory.
-//! Each text is of about `octets` bytes, which the parser is given as its limit, so 8,192 is the
+//! Each text is of about `octets` bytes, which the format is given as its limit, so 8,192 is the
 //! greatest length of a media type.
 //!
 //! - `many`, `one`, `quoted`, `escaped`: a text read. Many is distinct parameters of three letters
@@ -29,7 +29,7 @@ use std::env;
 use std::hint::black_box;
 use std::time::Instant;
 
-use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError};
+use ltr8_http::{MediaType, MediaTypeFormat, MediaTypeParserError};
 
 /// The `n`th name: three lower-case letters, so that no two are one without regard to case.
 fn name(n: usize) -> String {
@@ -82,13 +82,13 @@ fn main() {
     };
     let octets: usize = octets.parse().expect("a number");
     // A refusal for size is asked of the default limit and a text of any size.
-    let parser = if what == "size-zero" {
-        MediaTypeParser::builder()
+    let format = if what == "size-zero" {
+        MediaTypeFormat::builder()
     } else {
-        MediaTypeParser::builder().max_length(octets)
+        MediaTypeFormat::builder().max_length(octets as u64)
     }
     .build()
-    .expect("a parser");
+    .expect("a format");
     let (answer, nanos, size) = match what.as_str() {
         "many" | "valid-many" => {
             let text = many(octets);
@@ -96,11 +96,11 @@ fn main() {
                 run(
                     text.len(),
                     20,
-                    || parser.is_valid(&text),
+                    || format.is_valid(&text),
                     |a| format!("{a}"),
                 )
             } else {
-                run(text.len(), 20, || parser.parse(&text), shown)
+                run(text.len(), 20, || format.read(&text), shown)
             }
         }
         "short" | "fault-short" => {
@@ -110,28 +110,28 @@ fn main() {
                 run(
                     text.len(),
                     20,
-                    || parser.parse(&text),
+                    || format.read(&text),
                     |a| format!("{:?}", a.as_ref().expect_err("refused")),
                 )
             } else {
-                run(text.len(), 20, || parser.parse(&text), shown)
+                run(text.len(), 20, || format.read(&text), shown)
             }
         }
         "typical" => {
             let text = "text/html; charset=utf-8";
-            run(text.len(), 2_000, || parser.parse(text), shown)
+            run(text.len(), 2_000, || format.read(text), shown)
         }
         "one" => {
             let text = format!("a/b;c={}", "x".repeat(octets - 8));
-            run(text.len(), 20, || parser.parse(&text), shown)
+            run(text.len(), 20, || format.read(&text), shown)
         }
         "quoted" => {
             let text = format!("a/b;c=\"{}\"", "x".repeat(octets - 9));
-            run(text.len(), 20, || parser.parse(&text), shown)
+            run(text.len(), 20, || format.read(&text), shown)
         }
         "escaped" => {
             let text = format!("a/b;c=\"{}\"", "\\\"".repeat((octets - 9) / 2));
-            run(text.len(), 20, || parser.parse(&text), shown)
+            run(text.len(), 20, || format.read(&text), shown)
         }
         "fault-quote" | "fault-duplicate" | "fault-separator" | "fault-octet" => {
             let mut text = many(octets - 6);
@@ -149,7 +149,7 @@ fn main() {
             run(
                 text.len(),
                 20,
-                || parser.parse(&text),
+                || format.read(&text),
                 |a| format!("{:?}", a.as_ref().expect_err("refused")),
             )
         }
@@ -164,7 +164,7 @@ fn main() {
             run(
                 text.len(),
                 2_000,
-                || parser.parse(&text),
+                || format.read(&text),
                 |a| format!("{:?}", a.as_ref().expect_err("refused")),
             )
         }
@@ -177,7 +177,7 @@ fn main() {
             run(
                 text.len(),
                 200,
-                || parser.parse(&text),
+                || format.read(&text),
                 |a| format!("{:?}", a.as_ref().expect_err("refused")),
             )
         }
@@ -186,7 +186,7 @@ fn main() {
             run(
                 text.len(),
                 2_000_000,
-                || parser.parse(&text),
+                || format.read(&text),
                 |a| format!("{:?}", a.as_ref().expect_err("refused")),
             )
         }

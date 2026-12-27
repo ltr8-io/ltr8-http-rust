@@ -32,7 +32,10 @@ Added:
 - The writes `write`, of a media type in its canonical text, `write_parts`, of a text by the parts
   `read_value` hands, and `write_str`, of a text as given, into a `String` or a `Vec<u8>`, and
   `is_writable`, `is_writable_parts` and `is_writable_str`. `Sink` is the sealed trait of the two
-  sinks. `write_parts` panics where its parts are no parts of the text.
+  sinks. `write_parts` panics where the text is of a length the format admits, and either it
+  holds a `/` and `slash` is not its first `/` or `subtype_end` is not the first `;`, space or
+  tab after it, or the text's end; or it holds no `/` and either is not its length. A text of a
+  length the format refuses is refused for it, whatever its parts.
 - `MediaTypeParserError::Length { constraint, count, bound }`: which bound, the length counted in
   code points, and the bound.
 - `MediaTypeParserError::Constraint { constraint, slash, subtype_end }`: the option on the media

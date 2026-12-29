@@ -123,6 +123,11 @@ pub fn adapter() -> Adapter {
                  the run declines it of",
                 "a_field_is_written_in_its_canonical_text, in tests/accept.rs",
             ),
+            (
+                "write_parts of a text as a read hands it, its whitespace and quoting kept, where \
+                 the run asks it of the canonical text alone",
+                "a_text_is_written_by_its_parts_where_a_read_hands_them, in tests/format.rs",
+            ),
         ],
         value_members: vec![
             (
@@ -821,6 +826,9 @@ fn media_type() -> Box<dyn Asks> {
         asks!(write | f, v, s | f.write(s, v));
     f.writes
         .push(asks!(check write, value => |f, v| f.is_writable(v)));
+    // The parts are those of the canonical text, since a value case states a value and no text a
+    // read would hand: a write of a text as given, its whitespace and quoting kept, is held by
+    // `a_text_is_written_by_its_parts_where_a_read_hands_them` (`port_tests`).
     type Parts = (String, usize, usize);
     let parts: fn(&MediaType) -> Option<Parts> = |v| {
         let slash = v.type_().len();
@@ -1179,6 +1187,8 @@ fn accept_text() -> Box<dyn Asks> {
     f.reads = reads!(accept_text_fields);
     f.reads
         .push(asks!(read_str, accept_text_fields => |f, t| Accept::from_str(t)).standard_only());
+    let text: WriteText<AcceptFormat> = asks!(text | f, t, s | f.write_str(s, t));
+    f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals("AcceptParserError", &ACCEPT_ERROR);
     f.unasked = made_members(&["builder", "min_length", "max_length"]);
     let mut reaches = ACCEPT_REACHES.to_vec();

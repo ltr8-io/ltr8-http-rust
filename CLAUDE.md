@@ -169,27 +169,28 @@ Each is easy to break silently; the test that holds it is named.
   since a read takes bytes that are no UTF-8, and so do the 164 of `QUOTED_CHARACTER` but the 20
   that are of `lone_surrogates` too, since the writer refuses a value no quoted string holds. The
   cases run and skipped, and every question asked, are held exactly to `tests/hub/counts.rs`, and
-  the README's table of capabilities to the cases each marks. The 6 cases that state an option below
-  0 run as refusals of the options, since a `u64` cannot hold one, and the 7 values whose canonical
-  text is longer than 8,192 code points are made by no read, since a value of this library is made
-  only by one; the run lists both under `NOT HELD` (`the_suite_passes`). Each case is asked of every
-  entry point its shape requires, which `tests/hub/adapter.rs` states and `tests/hub/counts.rs`
-  counts exactly: every read of a text, its octets and a range of each, every quiet read and check,
-  every write by value, by parts and by text into a `String` and a `Vec<u8>`, and the read back of
-  what is written. An index the library answers, of the four runs and of `list-elements`, is a byte
-  of the slice it is given, which the adapter counts again in code points; a range's is held as the
-  whole text's. A wrong answer of each entry point, a figure of a refusal, a write, a question left
-  unasked and each plant of the hub's tool are found (`tests/reader/hub_tests.rs`), and so is each
-  hold of the reader turned off (`each_hold_turned_off_lets_a_plant_pass`). The public functions of
-  each value type are stated in the adapter, asked or unasked, and held to the source both ways; the
-  three left unasked, `MediaType::parameter`, `MediaRange::parameter` and `MediaRange::matches`, are
-  held by `tests/value.rs` and `tests/accept.rs`. Three faults of the shared reader keep
-  `the_suite_passes` from passing at the pin, and are its to mend: it holds a format of functions
-  to the crate's root alone, where the field grammar's are in `field`; it holds a writer's reason to
-  the kind `unwritable`, where `write_token_or_quoted_string` refuses with the `FieldSyntaxError`
-  of the reads, so its 144 cases fail; and it holds the value's own writer to a default length in a
-  spelling out of bounds, so `choice-accept-length.default.9` fails, and with it six plants of the
-  hub's tool (`each_plant_of_the_hub_s_tool_fails`).
+  the README's table of capabilities to the cases each marks. The run asks the port nothing of 13
+  cases, each by a stated cause, and lists both causes under `NOT HELD` (`the_suite_passes`): the 6
+  that state an option below 0, which no `u64` holds, so no program can give it; and the 7 whose
+  `value` has a canonical text longer than 8,192 code points, which no read makes, and a value of
+  this library is made only by a read. Each case is asked of every entry point its shape requires,
+  which `tests/hub/adapter.rs` states and `tests/hub/counts.rs` counts exactly: every read of a
+  text, its octets and a range of each, every quiet read and check, every write into a `String` and
+  a `Vec<u8>`, and the read back of what is written: of `media-type` by value, by parts and by text,
+  of `media-range` by value, of `accept` and `accept-text` by value and by text, of
+  `token-or-quoted-string` and `accept-weight` by value. The parts of a media type are those of its
+  canonical text, so a write by the parts of a text as a read hands it is held by
+  `a_text_is_written_by_its_parts_where_a_read_hands_them`. An index the library answers, of the
+  four runs and of `list-elements`, is a byte of the slice it is given, which the adapter counts
+  again in code points; a range's is held as the whole text's. A wrong answer of each entry point, a
+  figure of a refusal, a write, a question left unasked and each plant of the hub's tool are found
+  (`tests/reader/hub_tests.rs`), and so is each hold of the reader turned off
+  (`each_hold_turned_off_lets_a_plant_pass`). The public functions of each value type are stated in
+  the adapter, asked or unasked, and held to the source both ways; the three left unasked,
+  `MediaType::parameter`, `MediaRange::parameter` and `MediaRange::matches`, are held by
+  `tests/value.rs` and `tests/accept.rs`. The refusal of `write_token_or_quoted_string` is the
+  `FieldSyntaxError` the reads give, and the adapter states its `QUOTED_CHARACTER` as a writer's
+  reason given with a syntax refusal (`writer_syntax`).
 - **The length is judged first**: a text past a limit, or short of one, is refused for that
   whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong` and the suite's
   `choice-length-limit`). It counts code points, each ill-formed subpart of UTF-8 one, by

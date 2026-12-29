@@ -644,12 +644,12 @@ then no more, so they cost by the width of the characters: from 0.9 µs for ASCI
 characters of three octets, at the upper bound. They do not read the text at all where its octets
 settle the answer, which a text of more than four times the limit in octets does: 3 ns, of any size.
 A refused `read`, and every call that answers the error, counts the whole text for the error's
-`count`, so its cost grows with the text's length: in a second measurement, 1.5 µs for 1,025
-characters of ASCII against 1.0 µs for `is_valid`, 26 µs for 8,193 characters of three octets
-against 14 µs, and 359 µs for 1,000,000 octets of ASCII against 5 ns. A caller that does not need the
-count asks `is_valid` or `try_read`. The dearest refusal for the length is not one for the length but for the form: a text
-of the limit's code points, in characters of four octets, is counted whole and then refused, 20 µs
-at 8,192 code points, which is 32,768 octets.
+`count`, so its cost grows with the text's length. Measured again on the same machine: 1.2 µs for
+1,025 characters of ASCII against 0.86 µs for `is_valid`, 23 µs for 8,193 characters of three
+octets against 11.6 µs, and 311 µs for 1,000,000 octets of ASCII against 3 ns. A caller that needs
+no count asks `is_valid` or `try_read`. The dearest refusal for the length is not one for the
+length but for the form: a text of the limit's code points, in characters of four octets, is
+counted whole and then refused, 20 µs at 8,192 code points, which is 32,768 octets.
 
 **Memory.** A value keeps its octets in two allocations: the type, the subtype, and each name and
 value, one after the other, and two bytes for where each ends. `text/html; charset=utf-8` keeps 20

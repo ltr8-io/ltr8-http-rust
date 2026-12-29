@@ -348,3 +348,51 @@ fn a_check_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_paramet
     });
     assert_eq!(count, (0, 0, 0));
 }
+
+/// A check of `Accept` makes no error and no list of ranges. Of a field with no range that has room
+/// for a parameter after its subtype, a `;` and four octets, a weight among them, it allocates
+/// nothing, and each range with room makes the two lists of where its parameters stand, once and
+/// given back, whether the answer is true or false. A check of a value allocates nothing.
+#[test]
+fn a_check_of_accept_allocates_nothing_but_the_two_lists_of_a_range_with_room_for_a_parameter() {
+    let standard = AcceptFormat::STANDARD;
+    let accept = standard.read("a/b;c=d, e/f").unwrap();
+    let narrow = AcceptFormat::builder().max_length(5).build().unwrap();
+    for (text, valid, lists) in [
+        ("a/b, c/d", true, 0),
+        ("a/b, c/d;q=1", true, 2),
+        ("a/b, c", false, 0),
+        ("a/b;c, d/e", false, 0),
+        ("a/b;c=d, e/f", true, 2),
+        ("a/b;c=d;C=e", false, 2),
+        ("a/b;c=d, e/f;g=h", true, 4),
+        ("a/b;c=d, e", false, 2),
+    ] {
+        let checks: [&dyn Fn() -> bool; 3] = [
+            &|| standard.is_valid(text),
+            &|| standard.is_writable_str(text),
+            &|| standard.read_str(text).is_ok(),
+        ];
+        for check in checks {
+            let (answer, count) = counted(check);
+            assert_eq!(answer, valid, "{text:?}");
+            assert_eq!((count.0, count.1), (lists, 0), "{text:?}");
+        }
+    }
+    for (text, valid, lists) in [
+        ("a/b", true, 0),
+        ("a/b;c=d", true, 2),
+        ("a/b;c=d;C=e", false, 2),
+    ] {
+        let (answer, count) = counted(|| standard.is_valid_media_range(text));
+        assert_eq!(answer, valid, "{text:?}");
+        assert_eq!((count.0, count.1), (lists, 0), "{text:?}");
+    }
+    let ((), count) = counted(|| {
+        assert!(standard.is_writable(&accept));
+        assert!(!narrow.is_writable(&accept));
+        assert!(standard.is_writable_media_range(&accept.ranges()[0]));
+        assert!(!narrow.is_writable_media_range(&accept.ranges()[0]));
+    });
+    assert_eq!(count, (0, 0, 0));
+}

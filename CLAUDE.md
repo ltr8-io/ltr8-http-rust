@@ -337,7 +337,9 @@ Each is easy to break silently; the test that holds it is named.
   Its list of ranges is made once, at its size, at the first range read, and its checks allocate
   nothing
   (`a_read_of_accept_makes_its_list_once_and_its_checks_allocate_nothing`,
-  `the_field_grammar_allocates_only_an_unescaped_quoted_string`).
+  `the_field_grammar_allocates_only_an_unescaped_quoted_string`), but the two lists of each range
+  with room for a parameter, as a media type's check makes them
+  (`a_check_of_accept_allocates_nothing_but_the_two_lists_of_a_range_with_room_for_a_parameter`).
 - **The refusals of `Accept` and of the field grammar hold nothing of the text**, each message and
   `Debug` compared whole (`a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text`,
   `a_refusal_of_the_field_grammar_says_what_and_where_and_nothing_of_the_text`,

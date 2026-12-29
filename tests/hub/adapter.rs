@@ -112,7 +112,18 @@ pub fn adapter() -> Adapter {
         )],
         debug_by_hand: vec![],
         debug_in_macro: vec![],
-        port_tests: vec![],
+        port_tests: vec![
+            (
+                "the Display of a media type, the value's own writer, of the value cases the run \
+                 declines it of",
+                "the_canonical_text_quotes_what_is_no_token, in tests/value.rs",
+            ),
+            (
+                "the Display of a range and of a field, the value's own writer, of the value cases \
+                 the run declines it of",
+                "a_field_is_written_in_its_canonical_text, in tests/accept.rs",
+            ),
+        ],
         value_members: vec![
             (
                 "MediaType",

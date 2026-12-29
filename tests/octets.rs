@@ -1,7 +1,7 @@
 //! Octets that are no UTF-8, asked of every entry point that takes bytes: each with the fault as
 //! the last octet, alone in an array, and as a range of a larger one.
 
-use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name};
+use ltr8_http::{MediaType, MediaTypeFormat, MediaTypeParserError, Reason, is_media_type_name};
 
 /// An octet or a run that is no UTF-8: a lead that nothing continues, a continuation that nothing
 /// leads, an octet no UTF-8 has, and a surrogate's encoding.
@@ -33,17 +33,17 @@ fn places(bad: &[u8]) -> Vec<(Vec<u8>, Reason, usize)> {
 }
 
 fn every_read(text: &[u8]) -> Vec<Result<MediaType, MediaTypeParserError>> {
-    let wide = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let wide = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let mut larger = b"\xFF\xBF;".to_vec();
     larger.extend(text);
     larger.extend(b"\x80/");
     vec![
-        MediaType::parse(text),
-        MediaType::parse(&text.to_vec()),
-        MediaTypeParser::ANY.parse(text),
-        wide.parse(text),
-        MediaType::parse(&larger[3..3 + text.len()]),
-        wide.parse(&larger[3..3 + text.len()]),
+        MediaTypeFormat::STANDARD.read(text),
+        MediaTypeFormat::STANDARD.read(&text.to_vec()),
+        MediaTypeFormat::STANDARD.read(text),
+        wide.read(text),
+        MediaTypeFormat::STANDARD.read(&larger[3..3 + text.len()]),
+        wide.read(&larger[3..3 + text.len()]),
     ]
 }
 
@@ -69,8 +69,8 @@ fn octets_that_are_no_utf8_are_refused_by_every_entry_point_where_they_stand() {
             for answer in every_read(&text) {
                 assert_refused(answer, (reason, Some(index)));
             }
-            assert!(!MediaType::is_valid(&text));
-            assert!(!MediaTypeParser::ANY.is_valid(&text));
+            assert!(!MediaTypeFormat::STANDARD.is_valid(&text));
+            assert!(!MediaTypeFormat::STANDARD.is_valid(&text));
         }
     }
 }

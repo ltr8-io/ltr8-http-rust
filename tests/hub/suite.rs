@@ -27,7 +27,7 @@ pub enum Asked {
     LoneSurrogates,
     /// A value to write. No case of the suite holds one, and no media type is made but by a read.
     Value,
-    /// Nothing but to make the parser.
+    /// Nothing but to make the format.
     Options,
 }
 

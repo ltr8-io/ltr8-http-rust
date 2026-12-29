@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_http::{
-    Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason, is_media_type_name,
+    Constraint, MediaType, MediaTypeFormat, MediaTypeParserError, Reason, is_media_type_name,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -31,8 +31,8 @@ struct Shape {
 /// The options of a case, as a program writes them.
 #[derive(Debug, Default, Clone)]
 struct Options {
-    min_length: Option<usize>,
-    max_length: Option<usize>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
     allow_parameters: Option<bool>,
     types: Option<Vec<String>>,
     suffixes: Option<Vec<String>>,
@@ -40,9 +40,9 @@ struct Options {
 
 /// How a case's options come out.
 enum Made {
-    Parser(Options),
+    Format(Options),
     Refused,
-    /// An option that a `usize` holds no value for, so that no program can give it.
+    /// An option that a `u64` holds no value for, so that no program can give it.
     Unspeakable,
 }
 
@@ -103,7 +103,7 @@ fn the_port_answers_every_case() {
     let ran = suite.cases.len() - skipped;
     println!(
         "{} files, {ran} cases run, {} passed, {skipped} skipped for the capability \
-         lone_surrogates, {} faults; {unspeakable} of those run state an option that a usize \
+         lone_surrogates, {} faults; {unspeakable} of those run state an option that a u64 \
          cannot hold",
         suite.files,
         ran - failures.len(),
@@ -420,8 +420,8 @@ fn judge(case: &Case) -> Result<Asking, String> {
         return Err("is a value to write, which no media type is made from".into());
     }
     let options = match (make(&case.options)?, &case.answer) {
-        (Made::Parser(_), Answer::Options) => return Err("the options are not refused".into()),
-        (Made::Parser(options), _) => options,
+        (Made::Format(_), Answer::Options) => return Err("the options are not refused".into()),
+        (Made::Format(options), _) => options,
         (Made::Refused, Answer::Options) => return Ok(Asking::Asked),
         (Made::Unspeakable, Answer::Options) => return Ok(Asking::Unspeakable),
         _ => return Err("the options are refused".into()),
@@ -449,11 +449,11 @@ fn judge(case: &Case) -> Result<Asking, String> {
         }
     }
     let accepted = matches!(expected, Said::Accepted(_));
-    let parser = parser_of(&options).map_err(|error| error.to_string())?;
+    let format = format_of(&options).map_err(|error| error.to_string())?;
 
     // The same text inside a larger one, read from a slice of it, as if it were all there is.
     // What stands before and after changes no answer, and an index counts from the slice.
-    let mut said = vec![("bytes", ask(&parser, &text))];
+    let mut said = vec![("bytes", ask(&format, &text))];
     for (before, after) in [
         ("", ""),
         ("A", "A"),
@@ -467,27 +467,28 @@ fn judge(case: &Case) -> Result<Asking, String> {
         larger.extend(&text);
         larger.extend(after.as_bytes());
         let slice = &larger[before.len()..before.len() + text.len()];
-        said.push(("a slice of bytes", ask(&parser, slice)));
+        said.push(("a slice of bytes", ask(&format, slice)));
     }
     if let Some(text) = units {
-        said.push(("text", ask(&parser, text)));
-        said.push(("owned text", ask(&parser, &text.to_owned())));
+        said.push(("text", ask(&format, text)));
+        said.push(("owned text", ask(&format, &text.to_owned())));
     }
     // A plain read of a case with no option.
     if case.options.is_empty() {
-        said.push(("the plain read of bytes", said_of(MediaType::parse(&text))));
+        let standard = MediaTypeFormat::STANDARD;
+        said.push(("the plain read of bytes", said_of(standard.read(&text))));
         if let Some(text) = units {
-            said.push(("the plain read of a text", said_of(MediaType::parse(text))));
+            said.push(("the plain read of a text", said_of(standard.read(text))));
             said.push(("from_str", said_of(text.parse::<MediaType>())));
         }
-        let built = MediaTypeParser::builder()
+        let built = MediaTypeFormat::builder()
             .build()
             .map_err(|e| e.to_string())?;
-        said.push(("a parser built with no option", ask(&built, &text)));
-        if built != MediaTypeParser::ANY {
-            return Err("a parser of no option is not the parser of the plain reads".into());
+        said.push(("a format built with no option", ask(&built, &text)));
+        if built != standard || MediaTypeFormat::default() != standard {
+            return Err("a format of no option is not the format of the plain reads".into());
         }
-        if MediaType::is_valid(&text) != accepted {
+        if standard.is_valid(&text) != accepted {
             return Err(format!("the plain is_valid answered {}", !accepted));
         }
     }
@@ -496,16 +497,16 @@ fn judge(case: &Case) -> Result<Asking, String> {
             return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
         }
     }
-    if parser.is_valid(&text) != accepted {
+    if format.is_valid(&text) != accepted {
         return Err(format!("is_valid answered {}", !accepted));
     }
     match (&case.answer, &expected) {
         (Answer::Accepted(_, written), Said::Accepted(shape)) => {
             let written = written.as_deref().ok_or("states no written text")?;
-            let media_type = parser
-                .parse(&text)
+            let media_type = format
+                .read(&text)
                 .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
-            accepted_asks(&parser, &media_type, shape, written, text.len())?;
+            accepted_asks(&format, &media_type, shape, written, &text)?;
         }
         (Answer::Constraint(_), Said::Constraint(name)) => judge_value(&options, &text, name)?,
         _ => {}
@@ -513,9 +514,9 @@ fn judge(case: &Case) -> Result<Asking, String> {
     Ok(Asking::Asked)
 }
 
-/// The judgement of the value that the text reads to, by the case's options: it names the option
-/// that a read of the text names. A constraint on the text, `min_length` or `max_length`, is
-/// judged of no value.
+/// The judgement of the value that the text reads to, by the case's options: a write of it names
+/// the option that a read of the text names. A constraint on the text, `min_length` or
+/// `max_length`, is judged of no value.
 fn judge_value(options: &Options, text: &[u8], name: &str) -> Result<(), String> {
     if matches!(name, "min_length" | "max_length") {
         return Ok(());
@@ -526,36 +527,105 @@ fn judge_value(options: &Options, text: &[u8], name: &str) -> Result<(), String>
         max_length: options.max_length,
         ..Options::default()
     };
-    let value = parser_of(&on_the_text)
+    let value = format_of(&on_the_text)
         .map_err(|error| error.to_string())?
-        .parse(text)
+        .read(text)
         .map_err(|error| {
             format!("the text does not read without the value's options: {error:?}")
         })?;
-    let violation = parser_of(options)
-        .map_err(|error| error.to_string())?
-        .violation(&value);
-    match violation.map(constraint_name) {
-        Some(found) if found == name => Ok(()),
+    // A write judges the length of the canonical text first, which the case does not ask of the
+    // value: it is judged by the options on the media type alone.
+    let on_the_value = Options {
+        min_length: None,
+        max_length: Some(8192),
+        ..options.clone()
+    };
+    let format = format_of(&on_the_value).map_err(|error| error.to_string())?;
+    let mut sink = String::from("before");
+    let written = format.write(&mut sink, &value);
+    if sink != "before" || format.is_writable(&value) {
+        return Err("a write of the value refused by the options wrote, or is writable".into());
+    }
+    let canonical = value.to_string();
+    let slash = value.type_().len();
+    match written {
+        Err(MediaTypeParserError::Constraint {
+            constraint,
+            slash: at,
+            subtype_end,
+            ..
+        }) if constraint_name(constraint) == name
+            && at == slash
+            && subtype_end == slash + 1 + value.subtype().len()
+            && canonical.as_bytes()[at] == b'/' =>
+        {
+            Ok(())
+        }
         other => Err(format!(
-            "violation of the value named {other:?}, not {name}"
+            "a write of the value answered {other:?}, not {name}"
         )),
     }
 }
 
 /// The questions that every accepted case asks.
 fn accepted_asks(
-    parser: &MediaTypeParser<'_>,
+    format: &MediaTypeFormat<'_>,
     media_type: &MediaType,
     shape: &Shape,
     written: &str,
-    read: usize,
+    text: &[u8],
 ) -> Result<(), String> {
     if media_type.to_string() != written {
         return Err(format!("expected the text {written}, wrote {media_type}"));
     }
-    if parser.violation(media_type).is_some() {
-        return Err("the judgement of the value read names an option".into());
+    // The format writes what it read to the text stated, into a text and into octets; or refuses
+    // each alike, for a length, where its `min_length` judges the canonical spelling (the write
+    // rule's one exception), and writes nothing.
+    let mut into = String::from("before");
+    let mut octets = b"before".to_vec();
+    let by_value = format.write(&mut into, media_type);
+    let into_octets = format.write(&mut octets, media_type);
+    if by_value != into_octets || format.is_writable(media_type) != by_value.is_ok() {
+        return Err(format!("the writes part: {by_value:?} {into_octets:?}"));
+    }
+    match by_value {
+        Ok(()) => {
+            if into != format!("before{written}") || octets != format!("before{written}").as_bytes()
+            {
+                return Err(format!("the format wrote {into}"));
+            }
+        }
+        Err(MediaTypeParserError::Length {
+            constraint: Constraint::MinLength,
+            count,
+            ..
+        }) => {
+            if into != "before" || octets != b"before" {
+                return Err("a refused write wrote".into());
+            }
+            if count != written.len() as u64 || format.is_valid(written) {
+                return Err(format!("a write refused for a length counted {count}"));
+            }
+        }
+        Err(other) => return Err(format!("the format refused to write: {other:?}")),
+    }
+    // The text as given, and its parts, go both ways under every option.
+    let as_given = std::str::from_utf8(text).map_err(|e| e.to_string())?;
+    let (slash, subtype_end) = format
+        .read_value(text, |_, slash, end| (slash, end))
+        .map_err(|e| format!("read_value: {e:?}"))?;
+    let mut again = String::new();
+    format
+        .write_str(&mut again, as_given)
+        .map_err(|e| format!("write_str: {e:?}"))?;
+    format
+        .write_parts(&mut again, as_given, slash, subtype_end)
+        .map_err(|e| format!("write_parts: {e:?}"))?;
+    if again != format!("{as_given}{as_given}")
+        || !format.is_writable_parts(as_given, slash, subtype_end)
+        || !format.is_writable_str(as_given)
+    {
+        return Err("write_str or write_parts wrote another text".into());
     }
     if media_type.type_() != shape.type_ || media_type.subtype() != shape.subtype {
         return Err("the type or the subtype differs".into());
@@ -582,19 +652,20 @@ fn accepted_asks(
     }
     // The text written is a media type, the same one, written as it is. It is read with the
     // greatest `max_length`, since the case's `min_length` or `types` is of the text it read.
-    let again = MediaTypeParser::builder()
+    let again = MediaTypeFormat::builder()
         .max_length(8192)
         .build()
         .map_err(|e| e.to_string())?
-        .parse(written)
+        .read(written)
         .map_err(|error| format!("the text written does not read: {error:?}"))?;
     if again != *media_type || again.to_string() != written {
         return Err("the text written reads as another media type, or is written otherwise".into());
     }
     // RFC 9110 gives a media type no canonical spelling, and the library's is never the longer.
-    if written.len() > read {
+    if written.len() > text.len() {
         return Err(format!(
-            "the text written is longer than the {read} octets read"
+            "the text written is longer than the {} octets read",
+            text.len()
         ));
     }
     Ok(())
@@ -665,7 +736,7 @@ fn make(options: &Map<String, Value>) -> Result<Made, String> {
             "min_length" | "max_length" => {
                 let number = value.as_i64().ok_or(format!("{name} is no whole number"))?;
                 // A number below 0 cannot be given: the port is not asked it, and so refuses it.
-                match usize::try_from(number) {
+                match u64::try_from(number) {
                     Ok(number) if name == "min_length" => made.min_length = Some(number),
                     Ok(number) => made.max_length = Some(number),
                     Err(_) => unspeakable = true,
@@ -693,8 +764,8 @@ fn make(options: &Map<String, Value>) -> Result<Made, String> {
     if unspeakable {
         return Ok(Made::Unspeakable);
     }
-    Ok(if parser_of(&made).is_ok() {
-        Made::Parser(made)
+    Ok(if format_of(&made).is_ok() {
+        Made::Format(made)
     } else {
         Made::Refused
     })
@@ -710,9 +781,9 @@ fn names(value: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The parser that the options make. Its lists are leaked, which a test of a short run may do, so
-/// that the parser is of `'static` lifetime and is passed about as a value.
-fn parser_of(options: &Options) -> Result<MediaTypeParser<'static>, ltr8_http::BuildError> {
+/// The format that the options make. Its lists are leaked, which a test of a short run may do, so
+/// that the format is of `'static` lifetime and is passed about as a value.
+fn format_of(options: &Options) -> Result<MediaTypeFormat<'static>, ltr8_http::BuildError> {
     let leak = |names: &Vec<String>| -> &'static [&'static str] {
         let names: Vec<&'static str> = names
             .iter()
@@ -720,7 +791,7 @@ fn parser_of(options: &Options) -> Result<MediaTypeParser<'static>, ltr8_http::B
             .collect();
         Vec::leak(names)
     };
-    let mut builder = MediaTypeParser::builder();
+    let mut builder = MediaTypeFormat::builder();
     if let Some(min) = options.min_length {
         builder = builder.min_length(min);
     }
@@ -739,8 +810,42 @@ fn parser_of(options: &Options) -> Result<MediaTypeParser<'static>, ltr8_http::B
     builder.build()
 }
 
-fn ask<T: AsRef<[u8]> + ?Sized>(parser: &MediaTypeParser<'_>, text: &T) -> Said {
-    said_of(parser.parse(text))
+/// Asks every read of the format, which agree: the read, the read of the text as given, the read
+/// by a value function, each quiet form and the check. What `read` says is the answer.
+fn ask<T: AsRef<[u8]> + ?Sized>(format: &MediaTypeFormat<'_>, text: &T) -> Said {
+    let read = format.read(text);
+    let said = said_of(read.clone());
+    let str_read = format.read_str(text);
+    let parts = format.read_value(text, |given, slash, end| (given, slash, end));
+    let quiet = format.try_read(text);
+    let quiet_str = format.try_read_str(text);
+    let quiet_parts = format.try_read_value(text, |_, slash, end| (slash, end));
+    let valid = format.is_valid(text);
+    let agreed = match &read {
+        Ok(media_type) => {
+            let bytes = text.as_ref();
+            str_read.as_ref().is_ok_and(|read| read.as_bytes() == bytes)
+                && parts.as_ref().is_ok_and(|(given, slash, end)| {
+                    given.as_bytes() == bytes
+                        && given[..*slash].eq_ignore_ascii_case(media_type.type_())
+                        && given[slash + 1..*end].eq_ignore_ascii_case(media_type.subtype())
+                })
+                && quiet.as_ref() == Some(media_type)
+                && quiet_str.is_some_and(|read| read.as_bytes() == bytes)
+                && quiet_parts == parts.as_ref().ok().map(|(_, slash, end)| (*slash, *end))
+                && valid
+        }
+        Err(error) => {
+            str_read.as_ref().err() == Some(error)
+                && parts.as_ref().err() == Some(error)
+                && quiet.is_none()
+                && quiet_str.is_none()
+                && quiet_parts.is_none()
+                && !valid
+        }
+    };
+    assert!(agreed, "the reads of {:?} part", text.as_ref());
+    said
 }
 
 fn said_of(answer: Result<MediaType, MediaTypeParserError>) -> Said {
@@ -774,9 +879,10 @@ fn said_of(answer: Result<MediaType, MediaTypeParserError>) -> Said {
             },
             index,
         ),
-        Err(MediaTypeParserError::Constraint { constraint, .. }) => {
-            Said::Constraint(constraint_name(constraint))
-        }
+        Err(
+            MediaTypeParserError::Length { constraint, .. }
+            | MediaTypeParserError::Constraint { constraint, .. },
+        ) => Said::Constraint(constraint_name(constraint)),
         Err(other) => panic!("{other:?} is no refusal of the suite"),
     }
 }

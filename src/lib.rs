@@ -2,8 +2,9 @@
 //! RFC 6838 section 4.2 requires and its structured syntax suffix as RFC 6839 defines it.
 //!
 //! - [`MediaType`] is a media type: its type, its subtype, its parameters and its suffix, and the
-//!   canonical text it is written as. It is read by [`MediaType::parse`], or by a
-//!   [`MediaTypeParser`], whose options limit the length of a text and what is admitted.
+//!   canonical text it is written as.
+//! - [`MediaTypeFormat`] reads a media type and writes one, under options that limit the length of
+//!   a text and what is admitted. [`MediaTypeFormat::STANDARD`] is the format of no option.
 //! - [`MediaTypeParserError`] says why a text is refused, and where, by a [`Reason`] and an index,
 //!   or the [`Constraint`] that an option makes.
 //! - [`is_media_type_name`] answers whether a text is a `restricted-name`.
@@ -14,11 +15,13 @@
 //! default `alloc` feature, which this crate keeps, declares `extern crate alloc`.
 //!
 //! ```
-//! use ltr8_http::MediaType;
+//! use ltr8_http::MediaTypeFormat;
 //!
-//! let media_type = MediaType::parse("application/ld+json; charset=UTF-8")?;
+//! let media_type = MediaTypeFormat::STANDARD.read("application/ld+json; charset=UTF-8")?;
 //! assert_eq!(media_type.suffix(), Some("json"));
-//! assert_eq!(media_type.to_string(), "application/ld+json;charset=utf-8");
+//! let mut text = String::new();
+//! MediaTypeFormat::STANDARD.write(&mut text, &media_type)?;
+//! assert_eq!(text, "application/ld+json;charset=utf-8");
 //! # Ok::<(), ltr8_http::MediaTypeParserError>(())
 //! ```
 
@@ -31,13 +34,15 @@ extern crate alloc;
 extern crate std;
 
 mod error;
+mod format;
 mod media_type;
-mod parser;
 mod read;
+mod sink;
 
 pub use error::{BuildError, Constraint, MediaTypeParserError, Reason};
+pub use format::{MediaTypeFormat, MediaTypeFormatBuilder};
 pub use media_type::{MediaType, Parameters, is_media_type_name};
-pub use parser::{MediaTypeParser, MediaTypeParserBuilder};
+pub use sink::Sink;
 
 /// Runs the examples of the README as tests.
 #[cfg(doctest)]

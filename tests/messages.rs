@@ -2,14 +2,14 @@
 //! reading, but it holds nothing of the text, and a test that compared less would let a refused
 //! octet into it.
 
-use ltr8_http::{MediaType, MediaTypeParser, MediaTypeParserError};
+use ltr8_http::{MediaType, MediaTypeFormat, MediaTypeParserError};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`. The text starts
 /// with a character beyond ASCII where the grammar admits one before it, so that no index is 0 by
 /// chance and each counts bytes.
 #[test]
 fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
-    let read = |text: &[u8]| MediaType::parse(text).unwrap_err();
+    let read = |text: &[u8]| MediaTypeFormat::STANDARD.read(text).unwrap_err();
     let cases: [(_, &str, &str); 14] = [
         (
             read(b"text"),
@@ -106,49 +106,55 @@ fn a_refusal_holds_nothing_of_the_text() {
         "a/b;a=SECRET/",
     ];
     for text in texts {
-        let refusal = MediaType::parse(text).unwrap_err();
+        let refusal = MediaTypeFormat::STANDARD.read(text).unwrap_err();
         assert!(!refusal.to_string().contains("SECRET"), "{text}");
         assert!(!format!("{refusal:?}").contains("SECRET"), "{text}");
     }
-    let parser = MediaTypeParser::builder()
+    let format = MediaTypeFormat::builder()
         .max_length(8)
         .types(&["image"])
         .build()
         .unwrap();
     for text in ["SECRET/SECRET", "SECRET/a", "a/SECRET"] {
-        let refusal = parser.parse(text).unwrap_err();
+        let refusal = format.read(text).unwrap_err();
         assert!(!refusal.to_string().contains("SECRET"), "{text}");
         assert!(!format!("{refusal:?}").contains("SECRET"), "{text}");
     }
 }
 
-/// A refusal of an option says which, and holds no text, no media type and no number.
+/// A refusal of an option says which, and holds no text and no media type; a refusal of a length
+/// gives its count and its bound.
 #[test]
 fn a_refusal_of_an_option_names_the_option() {
-    let longer = MediaTypeParser::builder().max_length(3).build().unwrap();
-    let shorter = MediaTypeParser::builder().min_length(50).build().unwrap();
-    let refusal = longer.parse("\u{e9}\u{e9}\u{e9}\u{e9}").unwrap_err();
+    let longer = MediaTypeFormat::builder().max_length(3).build().unwrap();
+    let shorter = MediaTypeFormat::builder().min_length(50).build().unwrap();
+    let refusal = longer.read("\u{e9}\u{e9}\u{e9}\u{e9}").unwrap_err();
     assert_eq!(
         refusal.to_string(),
-        "the text is longer than max_length code points"
+        "the text is 4 code points, longer than max_length, 3"
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: MaxLength, bound: Some(3) }"
+        "Length { constraint: MaxLength, count: 4, bound: 3 }"
     );
-    let refusal = shorter.parse("a/b").unwrap_err();
+    let refusal = shorter.read("a/b").unwrap_err();
     assert_eq!(
         refusal.to_string(),
-        "the text is shorter than min_length code points"
+        "the text is 3 code points, shorter than min_length, 50"
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: MinLength, bound: Some(50) }"
+        "Length { constraint: MinLength, count: 3, bound: 50 }"
     );
-    let value = |build: ltr8_http::MediaTypeParserBuilder<'_>, text: &str| {
-        build.build().unwrap().parse(text).unwrap_err()
+    // One is in the singular.
+    assert_eq!(
+        shorter.read("a").unwrap_err().to_string(),
+        "the text is 1 code point, shorter than min_length, 50"
+    );
+    let value = |build: ltr8_http::MediaTypeFormatBuilder<'_>, text: &str| {
+        build.build().unwrap().read(text).unwrap_err()
     };
-    let b = MediaTypeParser::builder;
+    let b = MediaTypeFormat::builder;
     let refusal = value(b().allow_parameters(false), "a/b;SECRET=c");
     assert_eq!(
         refusal.to_string(),
@@ -156,13 +162,13 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: AllowParameters, bound: None }"
+        "Constraint { constraint: AllowParameters, slash: 1, subtype_end: 3 }"
     );
     let refusal = value(b().types(&["image"]), "SECRET/b");
     assert_eq!(refusal.to_string(), "the type is none of the types");
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: Types, bound: None }"
+        "Constraint { constraint: Types, slash: 6, subtype_end: 8 }"
     );
     let refusal = value(b().suffixes(&["json"]), "a/SECRET");
     assert_eq!(
@@ -171,39 +177,41 @@ fn a_refusal_of_an_option_names_the_option() {
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Constraint { constraint: Suffixes, bound: None }"
+        "Constraint { constraint: Suffixes, slash: 1, subtype_end: 8 }"
     );
 }
 
-/// A refusal of a length carries the figure the length was held to, the default of `max_length`
-/// where it is not set, and every other refusal of an option carries none.
+/// A refusal of a length carries the count and the figure the length was held to, the default of
+/// `max_length` where it is not set, and a refusal of another option carries where the type and the
+/// subtype end.
 #[test]
 fn a_refusal_of_a_length_carries_its_bound() {
     let figure = |error: MediaTypeParserError| match error {
-        MediaTypeParserError::Constraint { bound, .. } => bound,
+        MediaTypeParserError::Length { count, bound, .. } => Some((count, bound)),
+        MediaTypeParserError::Constraint { .. } => None,
         other => panic!("{other:?} is no constraint"),
     };
-    let default = MediaTypeParser::builder().build().unwrap();
+    let default = MediaTypeFormat::builder().build().unwrap();
     assert_eq!(
-        figure(default.parse(&"a/".repeat(600)).unwrap_err()),
-        Some(1024)
+        figure(default.read(&"a/".repeat(600)).unwrap_err()),
+        Some((1200, 1024))
     );
-    let raised = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let raised = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     assert_eq!(
-        figure(raised.parse(&"a/".repeat(5000)).unwrap_err()),
-        Some(8192)
+        figure(raised.read(&"\u{e9}/".repeat(5000)).unwrap_err()),
+        Some((10000, 8192))
     );
-    let types = MediaTypeParser::builder()
+    let types = MediaTypeFormat::builder()
         .types(&["image"])
         .build()
         .unwrap();
-    assert_eq!(figure(types.parse("a/b").unwrap_err()), None);
+    assert_eq!(figure(types.read("a/b").unwrap_err()), None);
 }
 
-/// The message of options that make no parser, and `Debug` of a parser, which shows its options.
+/// The message of options that make no format, and `Debug` of a format, which shows its options.
 #[test]
-fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
-    let refusal = MediaTypeParser::builder()
+fn a_build_refusal_says_why_and_a_format_shows_its_options() {
+    let refusal = MediaTypeFormat::builder()
         .max_length(0)
         .build()
         .unwrap_err();
@@ -212,7 +220,7 @@ fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
         format!("{refusal:?}"),
         "BuildError(\"max_length is 0, which admits no text\")"
     );
-    let parser = MediaTypeParser::builder()
+    let format = MediaTypeFormat::builder()
         .min_length(2)
         .max_length(9)
         .allow_parameters(false)
@@ -221,22 +229,28 @@ fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
         .build()
         .unwrap();
     assert_eq!(
-        format!("{parser:?}"),
-        "MediaTypeParser { min_length: Some(2), max_length: Some(9), allow_parameters: \
-         Some(false), types: Some([\"text\"]), suffixes: Some([\"json\"]) }"
+        format!("{format:?}"),
+        "MediaTypeFormat { min_length: 2, max_length: 9, allow_parameters: false, \
+         types: Some([\"text\"]), suffixes: Some([\"json\"]) }"
     );
     assert_eq!(
-        format!("{:?}", MediaTypeParser::ANY),
-        "MediaTypeParser { min_length: None, max_length: None, allow_parameters: None, \
+        format!("{:?}", MediaTypeFormat::STANDARD),
+        "MediaTypeFormat { min_length: 0, max_length: 1024, allow_parameters: true, \
+         types: None, suffixes: None }"
+    );
+    // The builder shows the options as they were given.
+    assert_eq!(
+        format!("{:?}", MediaTypeFormat::builder().max_length(9)),
+        "MediaTypeFormatBuilder { min_length: None, max_length: Some(9), allow_parameters: None, \
          types: None, suffixes: None }"
     );
 }
 
 /// No path of a refusal shows any of the text: not a character, not the name of one by its code
-/// point, not an octet written out. Each reason and each constraint is reached through the read of a
-/// `str`, of a `String`, of octets, of a range of a larger text and of a parser, over texts that
-/// hold a marker and a character beyond ASCII, and what the error shows by each of its formats holds
-/// neither, and has no cause.
+/// point, not an octet written out. Each reason and each constraint is reached through the read of
+/// a `str`, of a `String`, of octets, of a range of a larger text and of a format, over texts that
+/// hold a marker and a character beyond ASCII, and what the error shows by each of its formats
+/// holds neither, and has no cause.
 #[test]
 fn no_path_of_a_refusal_shows_the_text() {
     use std::error::Error;
@@ -259,8 +273,8 @@ fn no_path_of_a_refusal_shows_the_text() {
     ];
     let long = format!("SECRETx/{}", "\u{e9}".repeat(1100));
     let ill_formed = b"SECRETx/\xE2\x82\xFF;a=\xC3";
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
-    let options = MediaTypeParser::builder()
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
+    let options = MediaTypeFormat::builder()
         .min_length(40)
         .types(&["image"])
         .suffixes(&["json"])
@@ -270,18 +284,26 @@ fn no_path_of_a_refusal_shows_the_text() {
     let mut refusals = Vec::new();
     for text in texts.iter().copied().chain([long.as_bytes(), ill_formed]) {
         let larger = [b"\xE2\x82".as_slice(), text, b"\xFF"].concat();
-        refusals.push(MediaType::parse(text).unwrap_err());
-        refusals.push(MediaType::parse(&larger[2..2 + text.len()]).unwrap_err());
-        refusals.push(parser.parse(text).unwrap_err());
-        refusals.push(options.parse(text).unwrap_err());
+        refusals.push(MediaTypeFormat::STANDARD.read(text).unwrap_err());
+        refusals.push(
+            MediaTypeFormat::STANDARD
+                .read(&larger[2..2 + text.len()])
+                .unwrap_err(),
+        );
+        refusals.push(format.read(text).unwrap_err());
+        refusals.push(options.read(text).unwrap_err());
         if let Ok(text) = std::str::from_utf8(text) {
-            refusals.push(MediaType::parse(text).unwrap_err());
-            refusals.push(MediaType::parse(&text.to_owned()).unwrap_err());
+            refusals.push(MediaTypeFormat::STANDARD.read(text).unwrap_err());
+            refusals.push(
+                MediaTypeFormat::STANDARD
+                    .read(&text.to_owned())
+                    .unwrap_err(),
+            );
             refusals.push(text.parse::<MediaType>().unwrap_err());
         }
     }
     for text in ["SECRETx/b", "image/SECRETx", "image/a+json;SECRETx=\u{e9}"] {
-        refusals.push(options.parse(text).unwrap_err());
+        refusals.push(options.read(text).unwrap_err());
     }
     let mut constraints = 0;
     for refusal in &refusals {
@@ -295,7 +317,10 @@ fn no_path_of_a_refusal_shows_the_text() {
             }
         }
         assert!(refusal.source().is_none(), "{refusal:?} has a cause");
-        constraints += usize::from(matches!(refusal, MediaTypeParserError::Constraint { .. }));
+        constraints += usize::from(matches!(
+            refusal,
+            MediaTypeParserError::Length { .. } | MediaTypeParserError::Constraint { .. }
+        ));
     }
     assert_eq!(
         (refusals.len(), constraints),

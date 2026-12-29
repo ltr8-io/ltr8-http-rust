@@ -2,7 +2,7 @@
 //! a character stands, against a list of the characters that the RFCs allow there, written out in
 //! full and not as the code writes it.
 
-use ltr8_http::{MediaType, MediaTypeParserError, Reason, is_media_type_name};
+use ltr8_http::{MediaTypeFormat, MediaTypeParserError, Reason, is_media_type_name};
 
 const DIGITS: &str = "0123456789";
 const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -42,7 +42,7 @@ fn pair_char(octet: u8) -> bool {
 }
 
 fn refusal(text: &[u8]) -> Option<(Reason, Option<usize>)> {
-    match MediaType::parse(text) {
+    match MediaTypeFormat::STANDARD.read(text) {
         Ok(_) => None,
         Err(MediaTypeParserError::Syntax { reason, index, .. }) => Some((reason, index)),
         Err(other) => panic!("{other:?}"),

@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
-use ltr8_http::MediaType;
+use ltr8_http::{MediaType, MediaTypeFormat};
 
 fn read(text: &str) -> MediaType {
-    MediaType::parse(text).unwrap()
+    MediaTypeFormat::STANDARD.read(text).unwrap()
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn a_repeat_is_found_however_far_and_in_any_order() {
             .fold(String::from("a/b"), |t, n| t + ";" + n + "=v");
         for name in &names {
             let again = format!("{text};{}=w", name.to_uppercase());
-            let error = format!("{:?}", MediaType::parse(&again).unwrap_err());
+            let error = format!("{:?}", MediaTypeFormat::STANDARD.read(&again).unwrap_err());
             assert_eq!(
                 error,
                 format!(

@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
 
-use ltr8_http::{MediaType, MediaTypeParser};
+use ltr8_http::MediaTypeFormat;
 
 thread_local! {
     /// The allocations, reallocations and bytes asked for, of this thread.
@@ -59,11 +59,11 @@ fn counted<T>(call: impl FnOnce() -> T) -> (T, (usize, usize, usize)) {
 #[test]
 fn a_read_allocates_once_for_each_thing_it_keeps_and_never_grows_one() {
     // The value keeps `text` and `plain`, 9 octets. Ends: type, subtype.
-    let (answer, count) = counted(|| MediaType::parse("TEXT/Plain"));
+    let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read("TEXT/Plain"));
     answer.unwrap();
     assert_eq!(count, (2, 0, 9 + 4));
     // `a/b;c=d;e="f\"g"`: the text holds `a`, `b`, `c`, `d`, `e`, `f"g`: 8 octets, and 6 ends.
-    let (answer, count) = counted(|| MediaType::parse("a/b;c=d;e=\"f\\\"g\""));
+    let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read("a/b;c=d;e=\"f\\\"g\""));
     let value = answer.unwrap();
     assert_eq!(value.to_string(), "a/b;c=d;e=\"f\\\"g\"");
     // The lists are made for as many parameters as the text could hold, and never grow.
@@ -74,32 +74,32 @@ fn a_read_allocates_once_for_each_thing_it_keeps_and_never_grows_one() {
         "a/b;a=1;b=2;c=3;d=4;e=5",
         "a/b;a=1;b=2;c=3;d=4;e=5;f=6;g=7;h=8;i=9",
     ] {
-        let (answer, count) = counted(|| MediaType::parse(text));
+        let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read(text));
         assert_eq!(
             answer.unwrap().parameters().len(),
             text.matches(';').count()
         );
         assert_eq!((count.0, count.1), (4, 0), "{text}: {count:?}");
     }
-    let ((), count) = counted(|| assert!(MediaType::is_valid("a/b")));
+    let ((), count) = counted(|| assert!(MediaTypeFormat::STANDARD.is_valid("a/b")));
     assert_eq!(count, (0, 0, 0));
-    let ((), count) = counted(|| assert!(MediaType::is_valid("a/b;c=d;e=f")));
+    let ((), count) = counted(|| assert!(MediaTypeFormat::STANDARD.is_valid("a/b;c=d;e=f")));
     assert_eq!((count.0, count.1), (2, 0));
     // A refusal allocates the list and no more, and a text of no `;` nothing.
-    let (answer, count) = counted(|| MediaType::parse("a/b;c=d;c=e"));
+    let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read("a/b;c=d;c=e"));
     assert!(answer.is_err());
     assert_eq!((count.0, count.1), (2, 0));
-    let (answer, count) = counted(|| MediaType::parse("a/b c"));
+    let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read("a/b c"));
     assert!(answer.is_err());
     assert_eq!(count, (0, 0, 0));
     // A text refused for its length allocates nothing, whatever its size.
     let text = vec![b';'; 100_000];
-    let (answer, count) = counted(|| MediaType::parse(&text));
+    let (answer, count) = counted(|| MediaTypeFormat::STANDARD.read(&text));
     assert!(answer.is_err());
     assert_eq!(count, (0, 0, 0));
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let many = format!("a/b{}", ";a=b".repeat(2));
-    let (answer, count) = counted(|| parser.parse(&many));
+    let (answer, count) = counted(|| format.read(&many));
     assert!(answer.is_err());
     assert_eq!((count.0, count.1), (2, 0));
 }
@@ -107,14 +107,14 @@ fn a_read_allocates_once_for_each_thing_it_keeps_and_never_grows_one() {
 /// The most parameters that a text of the largest size holds are read with a list made once.
 #[test]
 fn the_list_of_parameters_is_made_once_at_any_size() {
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let names: String = (0..800).fold(String::new(), |mut all, n| {
         write!(all, ";p{n:04}=v").unwrap();
         all
     });
     let text = format!("a/b{names}");
     assert!(text.len() <= 8192);
-    let (answer, count) = counted(|| parser.parse(&text));
+    let (answer, count) = counted(|| format.read(&text));
     let value = answer.unwrap();
     assert_eq!(value.parameters().len(), 800);
     // The place of each parameter is 10 octets and of each in order 2, for as many as there are
@@ -128,9 +128,9 @@ fn the_list_of_parameters_is_made_once_at_any_size() {
 
 #[test]
 fn semicolons_alone_make_lists_of_a_quarter() {
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let text = format!("a/b{}", ";".repeat(8189));
-    let (answer, count) = counted(|| parser.parse(&text));
+    let (answer, count) = counted(|| format.read(&text));
     answer.unwrap();
     assert_eq!(count, (4, 0, 2047 * 12 + 2 + 4));
 }
@@ -142,7 +142,7 @@ fn semicolons_alone_make_lists_of_a_quarter() {
 /// octets made 24.5 KB at most.
 #[test]
 fn a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most() {
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let mut most = 0;
     for semicolons in [4000, 4600, 4678, 4679, 4700, 5000] {
         // The code points are 8,192 where they can be, and the rest of the text is of four octets.
@@ -152,7 +152,7 @@ fn a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most() {
             ";".repeat(semicolons),
             "\u{1f600}".repeat(characters)
         );
-        let (answer, count) = counted(|| parser.parse(&text));
+        let (answer, count) = counted(|| format.read(&text));
         let error = answer.unwrap_err();
         assert_eq!(
             format!("{error:?}"),
@@ -166,4 +166,163 @@ fn a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most() {
     }
     assert_eq!(most, 4679 * 12);
     assert!(most < 57_000);
+}
+
+/// Of a text with no room for a parameter, the text as given, a quiet read that refuses and the
+/// checks of a write allocate nothing, and a check of a value allocates nothing.
+#[test]
+fn the_text_as_given_a_refusal_and_a_check_allocate_nothing() {
+    let standard = MediaTypeFormat::STANDARD;
+    let (answer, count) = counted(|| standard.read_str("Text/HTML"));
+    assert_eq!(answer, Ok("Text/HTML"));
+    assert_eq!(count, (0, 0, 0));
+    let (answer, count) =
+        counted(|| standard.read_value("Text/HTML", |_, slash, end| (slash, end)));
+    assert_eq!(answer, Ok((4, 9)));
+    assert_eq!(count, (0, 0, 0));
+    let (answer, count) = counted(|| standard.try_read("a/b c"));
+    assert!(answer.is_none());
+    assert_eq!(count, (0, 0, 0));
+    let media_type = standard.read("text/html;charset=utf-8").unwrap();
+    let short = MediaTypeFormat::builder().max_length(5).build().unwrap();
+    let types = MediaTypeFormat::builder()
+        .types(&["image"])
+        .build()
+        .unwrap();
+    let ((), count) = counted(|| {
+        assert!(standard.is_writable(&media_type));
+        assert!(!short.is_writable(&media_type));
+        assert!(!types.is_writable(&media_type));
+        assert!(standard.is_writable_str("a/b"));
+        assert!(standard.is_writable_parts("a/b", 1, 3));
+        assert!(short.write(&mut String::new(), &media_type).is_err());
+        assert!(types.write(&mut Vec::new(), &media_type).is_err());
+    });
+    assert_eq!(count, (0, 0, 0));
+}
+
+/// A write allocates only what the sink grows by, and nothing where the sink has room.
+#[test]
+fn a_write_allocates_only_what_the_sink_grows_by() {
+    let standard = MediaTypeFormat::STANDARD;
+    let media_type = standard
+        .read("Text/HTML; Charset=\"UTF-8\"; q=\"a b\"")
+        .unwrap();
+    let mut text = String::with_capacity(64);
+    let mut octets = Vec::with_capacity(64);
+    let ((), count) = counted(|| {
+        standard.write(&mut text, &media_type).unwrap();
+        standard.write(&mut octets, &media_type).unwrap();
+        standard.write_str(&mut text, "a/b").unwrap();
+        standard.write_parts(&mut octets, "a/b", 1, 3).unwrap();
+    });
+    assert_eq!(count, (0, 0, 0));
+    assert_eq!(text, "text/html;charset=utf-8;q=\"a b\"a/b");
+    assert_eq!(octets, b"text/html;charset=utf-8;q=\"a b\"a/b");
+    // An empty sink grows once, to the length of the canonical text.
+    let mut empty = String::new();
+    let ((), count) = counted(|| standard.write(&mut empty, &media_type).unwrap());
+    assert_eq!(count, (1, 0, 31));
+}
+
+/// Every call that judges a text, of a text with no room for a parameter after its subtype's end,
+/// a `;` and four octets, allocates nothing, and of one with room the two lists of where the
+/// parameters stand and of their order, each once and given back, 12 bytes for each place, whether
+/// a parameter stands there or not and whether the answer is true or false. A read that answers a
+/// media type makes its two allocations beside them. A write and a check of a value allocate
+/// nothing. A text of 1,024 code points makes lists of 6,996 bytes at most.
+#[test]
+fn a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter() {
+    let standard = MediaTypeFormat::STANDARD;
+    let mut text_sink = String::with_capacity(64);
+    let mut octet_sink = Vec::with_capacity(64);
+    for (text, valid, bytes) in [
+        ("a/b", true, 0),
+        ("a/b c", false, 0),
+        ("a/\u{1F600}", false, 0),
+        ("a/b;c", false, 0),
+        ("a b;c=d", false, 0),
+        ("a/b;c=d", true, 12),
+        ("a/b;;;;", true, 12),
+        ("a/b;  ;", true, 12),
+        ("a/b;c=d;e=f", true, 24),
+        ("a/b;c=d;C=f", false, 24),
+        ("a/b;c=d;e", false, 12),
+    ] {
+        let lists = if bytes == 0 { (0, 0, 0) } else { (2, 0, bytes) };
+        let calls: [(&str, &dyn Fn() -> bool); 7] = [
+            ("is_valid", &|| standard.is_valid(text)),
+            ("read_str", &|| standard.read_str(text).is_ok()),
+            ("try_read_str", &|| standard.try_read_str(text).is_some()),
+            ("read_value", &|| {
+                standard.read_value(text, |_, _, _| ()).is_ok()
+            }),
+            ("try_read_value", &|| {
+                standard.try_read_value(text, |_, _, _| ()).is_some()
+            }),
+            ("is_writable_str", &|| standard.is_writable_str(text)),
+            ("is_writable_parts", &|| {
+                standard.is_writable_parts(text, 1, 3)
+            }),
+        ];
+        for (name, call) in calls {
+            let (answer, count) = counted(call);
+            assert_eq!(answer, valid, "{name} {text:?}");
+            assert_eq!(count, lists, "{name} {text:?}");
+        }
+        let (answer, count) = counted(|| standard.write_str(&mut text_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        let (answer, count) = counted(|| standard.write_str(&mut octet_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        if text.find('/') == Some(1) {
+            // The text's own parts: the subtype ends at the first `;`, space or tab, or the end.
+            let end = text[2..]
+                .find([';', ' ', '\t'])
+                .map_or(text.len(), |at| at + 2);
+            let (answer, count) = counted(|| standard.write_parts(&mut octet_sink, text, 1, end));
+            assert_eq!(
+                (answer.is_ok(), count),
+                (valid, lists),
+                "write_parts {text:?}"
+            );
+        }
+        let (answer, count) = counted(|| standard.try_read(text));
+        if valid {
+            let media_type = answer.unwrap();
+            assert_eq!((count.0, count.1), (lists.0 + 2, 0), "try_read {text:?}");
+            let ((), count) = counted(|| {
+                assert!(standard.is_writable(&media_type));
+                standard.write(&mut text_sink, &media_type).unwrap();
+            });
+            assert_eq!(count, (0, 0, 0), "{text:?}");
+        } else {
+            assert_eq!(count, lists, "try_read {text:?}");
+            let (answer, count) = counted(|| standard.read(text));
+            assert!(answer.is_err());
+            assert_eq!(count, lists, "read {text:?}");
+        }
+        text_sink.clear();
+        octet_sink.clear();
+    }
+    // The most of a text of 1,024 code points: 583 `;` and 438 characters of four octets.
+    let mut most = 0;
+    for semicolons in [500, 582, 583, 584, 700] {
+        let text = format!(
+            "a/b{}{}",
+            ";".repeat(semicolons),
+            "\u{1f600}".repeat(1024 - 3 - semicolons)
+        );
+        let ((), count) = counted(|| assert!(!standard.is_valid(&text)));
+        assert_eq!((count.0, count.1), (2, 0));
+        most = most.max(count.2);
+    }
+    assert_eq!(most, 6_996);
 }

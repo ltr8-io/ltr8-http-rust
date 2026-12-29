@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use ltr8_http::{Constraint, MediaType, MediaTypeParser, MediaTypeParserError, Reason};
+use ltr8_http::{Constraint, MediaType, MediaTypeFormat, MediaTypeParserError, Reason};
 
 fn syntax(error: &MediaTypeParserError) -> (Reason, Option<usize>) {
     match error {
@@ -14,7 +14,8 @@ fn syntax(error: &MediaTypeParserError) -> (Reason, Option<usize>) {
 
 fn constraint(error: &MediaTypeParserError) -> Constraint {
     match error {
-        MediaTypeParserError::Constraint { constraint, .. } => *constraint,
+        MediaTypeParserError::Length { constraint, .. }
+        | MediaTypeParserError::Constraint { constraint, .. } => *constraint,
         other => panic!("{other:?} is no refusal of an option"),
     }
 }
@@ -30,14 +31,21 @@ fn plain(text: &[u8]) -> Vec<Result<MediaType, MediaTypeParserError>> {
     let mut larger = b"/;\"".to_vec();
     larger.extend(text);
     larger.extend(b"\\;");
+    let standard = MediaTypeFormat::STANDARD;
     let mut answers = vec![
-        MediaType::parse(text),
-        MediaType::parse(&larger[3..3 + text.len()]),
-        MediaTypeParser::ANY.parse(text),
+        standard.read(text),
+        standard.read(&larger[3..3 + text.len()]),
+        standard
+            .read_str(text)
+            .map(|text| standard.read(text).unwrap()),
+        standard.read_value(text, |text, _, _| standard.read(text).unwrap()),
     ];
+    let quiet = standard.try_read(text);
+    assert_eq!(quiet.is_some(), answers[0].is_ok());
+    assert_eq!(standard.try_read_str(text).is_some(), answers[0].is_ok());
     if let Ok(text) = std::str::from_utf8(text) {
-        answers.push(MediaType::parse(text));
-        answers.push(MediaType::parse(&text.to_owned()));
+        answers.push(MediaTypeFormat::STANDARD.read(text));
+        answers.push(MediaTypeFormat::STANDARD.read(&text.to_owned()));
         answers.push(text.parse());
     }
     answers
@@ -47,11 +55,16 @@ fn at_the_default(text: &str, one_more: &str) {
     for answer in plain(text.as_bytes()) {
         assert!(answer.is_ok(), "{answer:?}");
     }
-    assert!(MediaType::is_valid(text) && MediaTypeParser::ANY.is_valid(text));
+    assert!(
+        MediaTypeFormat::STANDARD.is_valid(text) && MediaTypeFormat::STANDARD.is_writable_str(text)
+    );
     for answer in plain(one_more.as_bytes()) {
         assert_eq!(constraint(&answer.unwrap_err()), Constraint::MaxLength);
     }
-    assert!(!MediaType::is_valid(one_more) && !MediaTypeParser::ANY.is_valid(one_more));
+    assert!(
+        !MediaTypeFormat::STANDARD.is_valid(one_more)
+            && !MediaTypeFormat::STANDARD.is_writable_str(one_more)
+    );
 }
 
 #[test]
@@ -64,7 +77,9 @@ fn a_media_type_of_1024_octets_is_read_and_one_more_is_refused() {
     let spaces = format!("text/plain{}", " ".repeat(1013));
     assert_eq!(spaces.len(), 1023);
     // Trailing whitespace is refused for what it is, and not for its length, at the limit.
-    let error = MediaType::parse(&format!("{spaces} ")).unwrap_err();
+    let error = MediaTypeFormat::STANDARD
+        .read(&format!("{spaces} "))
+        .unwrap_err();
     assert_eq!(syntax(&error), (Reason::TrailingWhitespace, Some(10)));
     // Four octets a character, and a character beyond the Basic Multilingual Plane, are one code
     // point: 1,024 of them are read as far as their form, and 1,025 are refused for their length.
@@ -72,13 +87,13 @@ fn a_media_type_of_1024_octets_is_read_and_one_more_is_refused() {
     assert_eq!(faces.chars().count(), 1024);
     assert!(faces.len() > 4000, "{}", faces.len());
     assert_eq!(
-        syntax(&MediaType::parse(&faces).unwrap_err()),
+        syntax(&MediaTypeFormat::STANDARD.read(&faces).unwrap_err()),
         (Reason::QuotedCharacter, Some(14))
     );
     let more = format!("{faces};");
     assert_eq!(more.chars().count(), 1025);
     assert_eq!(
-        constraint(&MediaType::parse(&more).unwrap_err()),
+        constraint(&MediaTypeFormat::STANDARD.read(&more).unwrap_err()),
         Constraint::MaxLength
     );
 }
@@ -102,19 +117,20 @@ fn a_length_counts_code_points_and_not_octets() {
             &[0xED, 0xA0, 0x80],
         ),
     ];
-    for limit in [1024usize, 8192] {
-        let parser = MediaTypeParser::builder()
+    for limit in [1024u64, 8192] {
+        let format = MediaTypeFormat::builder()
             .max_length(limit)
             .build()
             .unwrap();
         for (name, unit) in units {
             let width = if unit == [0xED, 0xA0, 0x80] { 3 } else { 1 };
             // The units that fit: the most whole ones that the limit holds.
-            let fits = (limit - head.len()) / width;
+            let limit_points = usize::try_from(limit).unwrap();
+            let fits = (limit_points - head.len()) / width;
             let text = |units: usize| [head.as_slice(), &unit.repeat(units)].concat();
             let (at, under, over) = (text(fits), text(fits - 1), text(fits + 1));
             let points = head.len() + fits * width;
-            assert!(points <= limit && points + width > limit);
+            assert!(points <= limit_points && points + width > limit_points);
             let want = if unit == b"a" {
                 (Reason::UnclosedQuote, Some(13))
             } else {
@@ -122,30 +138,30 @@ fn a_length_counts_code_points_and_not_octets() {
             };
             for fits in [&at, &under] {
                 assert_eq!(
-                    syntax(&parser.parse(fits).unwrap_err()),
+                    syntax(&format.read(fits).unwrap_err()),
                     want,
                     "{name}, {limit}"
                 );
-                assert!(!parser.is_valid(fits));
+                assert!(!format.is_valid(fits));
             }
             assert_eq!(
-                constraint(&parser.parse(&over).unwrap_err()),
+                constraint(&format.read(&over).unwrap_err()),
                 Constraint::MaxLength,
                 "{name}, {limit}"
             );
             // The least counts the same way.
-            let least = MediaTypeParser::builder()
-                .min_length(points)
+            let least = MediaTypeFormat::builder()
+                .min_length(u64::try_from(points).unwrap())
                 .max_length(limit)
                 .build()
                 .unwrap();
             assert_eq!(
-                constraint(&least.parse(&under).unwrap_err()),
+                constraint(&least.read(&under).unwrap_err()),
                 Constraint::MinLength,
                 "{name}, {limit}"
             );
             assert_eq!(
-                syntax(&least.parse(&at).unwrap_err()),
+                syntax(&least.read(&at).unwrap_err()),
                 want,
                 "{name}, {limit}"
             );
@@ -153,22 +169,22 @@ fn a_length_counts_code_points_and_not_octets() {
     }
 }
 
-/// A parser at its upper bound reads the text of that length, and refuses one more.
+/// A format at its upper bound reads the text of that length, and refuses one more.
 #[test]
 fn the_upper_bound_is_read_and_one_more_is_refused() {
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     let text = media_type_of(8192);
-    assert!(parser.parse(&text).is_ok() && parser.is_valid(&text));
+    assert!(format.read(&text).is_ok() && format.is_valid(&text));
     let more = media_type_of(8193);
     assert_eq!(
-        constraint(&parser.parse(&more).unwrap_err()),
+        constraint(&format.read(&more).unwrap_err()),
         Constraint::MaxLength
     );
-    assert!(!parser.is_valid(&more));
+    assert!(!format.is_valid(&more));
     // The default, by comparison, refuses the first.
-    assert!(!MediaType::is_valid(&text));
+    assert!(!MediaTypeFormat::STANDARD.is_valid(&text));
     // Between the two, a limit given is the one that holds.
-    let middle = MediaTypeParser::builder().max_length(2000).build().unwrap();
+    let middle = MediaTypeFormat::builder().max_length(2000).build().unwrap();
     assert!(middle.is_valid(&media_type_of(2000)) && !middle.is_valid(&media_type_of(2001)));
     // A text of many parameters, each of a different name.
     let names: String = (0..1000).fold(String::new(), |mut all, n| {
@@ -176,41 +192,41 @@ fn the_upper_bound_is_read_and_one_more_is_refused() {
         all
     });
     let distinct = format!("a/b{names}");
-    let value = parser.parse(&distinct).unwrap();
+    let value = format.read(&distinct).unwrap();
     assert_eq!(value.parameters().len(), 1000);
 }
 
 /// A `min_length` admits a text of that length and refuses one of fewer octets.
 #[test]
 fn a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read() {
-    let parser = MediaTypeParser::builder().min_length(10).build().unwrap();
-    assert!(parser.parse("text/plain").is_ok() && parser.is_valid("text/plain"));
-    assert!(parser.parse("text/plain;").is_ok());
+    let format = MediaTypeFormat::builder().min_length(10).build().unwrap();
+    assert!(format.read("text/plain").is_ok() && format.is_valid("text/plain"));
+    assert!(format.read("text/plain;").is_ok());
     for short in ["text/pla", "a/b", "", "text/plai"] {
         assert_eq!(
-            constraint(&parser.parse(short).unwrap_err()),
+            constraint(&format.read(short).unwrap_err()),
             Constraint::MinLength
         );
-        assert!(!parser.is_valid(short));
+        assert!(!format.is_valid(short));
     }
     // A character is one code point, of however many octets: ten of two are refused for what they
     // are, and five, which are ten octets, are short.
     let accents = "\u{e9}".repeat(10);
     assert_eq!(
-        syntax(&parser.parse(&accents).unwrap_err()),
+        syntax(&format.read(&accents).unwrap_err()),
         (Reason::NoSlash, None)
     );
     assert_eq!(
-        constraint(&parser.parse(&accents[..10]).unwrap_err()),
+        constraint(&format.read(&accents[..10]).unwrap_err()),
         Constraint::MinLength
     );
-    let short = MediaTypeParser::builder().min_length(3).build().unwrap();
+    let short = MediaTypeFormat::builder().min_length(3).build().unwrap();
     assert_eq!(
-        constraint(&short.parse("\u{e9}\u{e9}").unwrap_err()),
+        constraint(&short.read("\u{e9}\u{e9}").unwrap_err()),
         Constraint::MinLength
     );
     assert_eq!(
-        syntax(&short.parse("\u{e9}\u{e9}\u{e9}").unwrap_err()),
+        syntax(&short.read("\u{e9}\u{e9}\u{e9}").unwrap_err()),
         (Reason::NoSlash, None)
     );
 }
@@ -221,34 +237,34 @@ fn a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read() {
 fn the_length_is_refused_whatever_else_is_wrong() {
     let long = "*".repeat(1025);
     assert_eq!(
-        constraint(&MediaType::parse(&long).unwrap_err()),
+        constraint(&MediaTypeFormat::STANDARD.read(&long).unwrap_err()),
         Constraint::MaxLength
     );
-    let parser = MediaTypeParser::builder()
+    let format = MediaTypeFormat::builder()
         .min_length(5)
         .max_length(8)
         .types(&["image"])
         .build()
         .unwrap();
     assert_eq!(
-        constraint(&parser.parse("*").unwrap_err()),
+        constraint(&format.read("*").unwrap_err()),
         Constraint::MinLength
     );
     assert_eq!(
-        constraint(&parser.parse(&"\u{e9}".repeat(9)).unwrap_err()),
+        constraint(&format.read(&"\u{e9}".repeat(9)).unwrap_err()),
         Constraint::MaxLength
     );
     assert_eq!(
-        syntax(&parser.parse(&"\u{e9}".repeat(5)).unwrap_err()),
+        syntax(&format.read(&"\u{e9}".repeat(5)).unwrap_err()),
         (Reason::NoSlash, None)
     );
     // Within the length, the syntax comes before the options on the media type.
     assert_eq!(
-        syntax(&parser.parse("text;a").unwrap_err()),
+        syntax(&format.read("text;a").unwrap_err()),
         (Reason::NoSlash, None)
     );
     assert_eq!(
-        constraint(&parser.parse("text/pl").unwrap_err()),
+        constraint(&format.read("text/pl").unwrap_err()),
         Constraint::Types
     );
 }
@@ -258,36 +274,47 @@ fn the_length_is_refused_whatever_else_is_wrong() {
 fn a_range_is_held_to_its_own_length() {
     let larger = format!("{}{}", "x".repeat(2000), media_type_of(1024));
     let range = &larger.as_bytes()[2000..];
-    assert!(MediaType::parse(range).is_ok());
+    assert!(MediaTypeFormat::STANDARD.read(range).is_ok());
     let range = &larger.as_bytes()[1999..];
     assert_eq!(
-        constraint(&MediaType::parse(range).unwrap_err()),
+        constraint(&MediaTypeFormat::STANDARD.read(range).unwrap_err()),
         Constraint::MaxLength
     );
     // An index counts from the range's start.
     let range = &b"zzzzz\xFFtext/plain"[5..];
     assert_eq!(
-        syntax(&MediaType::parse(range).unwrap_err()),
+        syntax(&MediaTypeFormat::STANDARD.read(range).unwrap_err()),
         (Reason::TypeCharacter, Some(0))
     );
     let range = &b"zzzzztext/pl ain"[5..];
     assert_eq!(
-        syntax(&MediaType::parse(range).unwrap_err()),
+        syntax(&MediaTypeFormat::STANDARD.read(range).unwrap_err()),
         (Reason::Separator, Some(8))
     );
 }
 
-/// A text of 1 GiB is refused for its size alone: it is made of zeros that no read touches, and
-/// the refusal is the one a 1,025 octet text gets.
+/// A text of 1 GiB is refused for its size alone: it is made of zeros that no quiet read and no
+/// check touches, and the refusal is the one a 1,025 octet text gets. `read` counts it, for the
+/// error's count, and its count is right.
 #[test]
 fn a_text_of_any_size_is_refused_for_its_size_alone() {
     let text = vec![0u8; 1 << 30];
-    let error = MediaType::parse(&text).unwrap_err();
-    assert_eq!(constraint(&error), Constraint::MaxLength);
-    assert!(!MediaType::is_valid(&text));
-    let parser = MediaTypeParser::builder().max_length(8192).build().unwrap();
+    let error = MediaTypeFormat::STANDARD.read(&text).unwrap_err();
+    assert!(matches!(
+        error,
+        MediaTypeParserError::Length {
+            constraint: Constraint::MaxLength,
+            count: 1_073_741_824,
+            bound: 1024,
+            ..
+        }
+    ));
+    assert!(!MediaTypeFormat::STANDARD.is_valid(&text));
+    assert!(MediaTypeFormat::STANDARD.try_read(&text).is_none());
+    assert!(MediaTypeFormat::STANDARD.try_read_str(&text).is_none());
+    let format = MediaTypeFormat::builder().max_length(8192).build().unwrap();
     assert_eq!(
-        constraint(&parser.parse(&text).unwrap_err()),
+        constraint(&format.read(&text).unwrap_err()),
         Constraint::MaxLength
     );
 }

@@ -7,9 +7,11 @@ use std::hash::Hash;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::str::FromStr;
 
+use ltr8_http::field::ListElements;
 use ltr8_http::{
-    BuildError, Constraint, MediaType, MediaTypeFormat, MediaTypeFormatBuilder,
-    MediaTypeParserError, Parameters, Reason, Sink,
+    Accept, AcceptFormat, AcceptFormatBuilder, AcceptParserError, AcceptReason, BuildError,
+    Constraint, FieldReason, FieldSyntaxError, MediaRange, MediaType, MediaTypeFormat,
+    MediaTypeFormatBuilder, MediaTypeParserError, Parameters, Reason, Sink, field,
 };
 
 fn everywhere<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe + Debug>() {}
@@ -24,12 +26,27 @@ fn the_types_are_send_sync_unwind_safe_and_debug() {
     everywhere::<Reason>();
     everywhere::<Constraint>();
     everywhere::<Parameters<'static>>();
+    everywhere::<Accept>();
+    everywhere::<MediaRange>();
+    everywhere::<AcceptFormat>();
+    everywhere::<AcceptFormatBuilder>();
+    everywhere::<AcceptParserError>();
+    everywhere::<AcceptReason>();
+    everywhere::<FieldSyntaxError>();
+    everywhere::<FieldReason>();
+    everywhere::<ListElements<'static>>();
 }
 
 fn copy_eq_hash<T: Copy + Eq + Hash>() {}
 
 #[test]
-fn every_public_type_but_the_media_type_is_copy_eq_and_hash() {
+fn every_public_type_but_the_values_is_copy_eq_and_hash() {
+    copy_eq_hash::<AcceptFormat>();
+    copy_eq_hash::<AcceptFormatBuilder>();
+    copy_eq_hash::<AcceptParserError>();
+    copy_eq_hash::<AcceptReason>();
+    copy_eq_hash::<FieldSyntaxError>();
+    copy_eq_hash::<FieldReason>();
     copy_eq_hash::<MediaTypeFormat<'static>>();
     copy_eq_hash::<MediaTypeFormatBuilder<'static>>();
     copy_eq_hash::<MediaTypeParserError>();
@@ -38,11 +55,13 @@ fn every_public_type_but_the_media_type_is_copy_eq_and_hash() {
     copy_eq_hash::<Constraint>();
 }
 
-fn value<T: Clone + Eq + Hash + Display + FromStr<Err = MediaTypeParserError>>() {}
+fn value<T: Clone + Eq + Hash + Display + FromStr<Err = E>, E>() {}
 
 #[test]
 fn a_media_type_is_a_value_of_a_type_of_its_own() {
-    value::<MediaType>();
+    value::<MediaType, MediaTypeParserError>();
+    value::<Accept, AcceptParserError>();
+    value::<MediaRange, AcceptParserError>();
     assert_ne!(TypeId::of::<MediaType>(), TypeId::of::<String>());
     assert_ne!(TypeId::of::<MediaType>(), TypeId::of::<&str>());
 }
@@ -89,6 +108,71 @@ fn a_read_gives_the_media_type_or_the_error_itself() {
         MediaTypeFormat::STANDARD.read("a/b")
     );
     assert!(MediaTypeFormat::STANDARD.try_read("a").is_none());
+}
+
+/// The reads and writes of `Accept` and of the field grammar give a `Result` of the value and of
+/// their one error type, and the quiet reads an `Option`.
+#[test]
+fn a_read_of_accept_or_of_the_field_grammar_gives_the_value_or_the_error_itself() {
+    let format = AcceptFormat::builder().build().unwrap();
+    let _: Result<Accept, AcceptParserError> = format.read("a/b");
+    let _: Result<MediaRange, AcceptParserError> = format.read_media_range(b"a/b");
+    let _: Result<&str, AcceptParserError> = format.read_str("a/b");
+    let _: Option<Accept> = format.try_read("a/b");
+    let _: Option<MediaRange> = format.try_read_media_range("a/b");
+    let _: Option<&str> = format.try_read_str("a/b");
+    let _: bool = format.is_valid("a/b");
+    let _: bool = format.is_valid_media_range("a/b");
+    let accept = format.read("a/b").unwrap();
+    let range = accept.ranges()[0].clone();
+    let _: Result<(), AcceptParserError> = format.write(&mut String::new(), &accept);
+    let _: Result<(), AcceptParserError> = format.write_media_range(&mut Vec::new(), &range);
+    let _: Result<(), AcceptParserError> = format.write_str(&mut String::new(), "a/b");
+    let _: bool = format.is_writable(&accept);
+    let _: bool = format.is_writable_media_range(&range);
+    let _: bool = format.is_writable_str("a/b");
+    let _: u16 = accept.weight(&"a/b".parse::<MediaType>().unwrap());
+    let _: u16 = range.weight();
+    let _: Result<std::borrow::Cow<'_, str>, FieldSyntaxError> = field::read_quoted_string("\"\"");
+    let _: Option<std::borrow::Cow<'_, str>> = field::try_read_quoted_string(b"\"\"");
+    let _: Result<&str, FieldSyntaxError> = field::read_field_value("a");
+    let _: Option<&str> = field::try_read_field_value("a");
+    let _: Result<(), FieldSyntaxError> =
+        field::write_token_or_quoted_string(&mut String::new(), "a");
+    let _: ListElements<'_> = field::list_elements("a, b");
+    let _: usize = field::token_end("a") + field::token_start("a");
+    let _: usize = field::ows_end(" ") + field::ows_start(" ");
+}
+
+/// The errors of `Accept` and of the field grammar may gain a member, which a program cannot match
+/// without an arm for the rest.
+#[test]
+fn the_errors_of_accept_and_of_the_field_grammar_may_gain_a_member() {
+    match AcceptFormat::STANDARD.read("a").unwrap_err() {
+        AcceptParserError::Syntax { reason, index, .. } => {
+            assert_eq!((reason, index), (AcceptReason::NoSlash, 0));
+        }
+        AcceptParserError::Length { .. } => panic!("a length"),
+        _ => panic!("another refusal"),
+    }
+    let FieldSyntaxError { reason, index, .. } = field::read_field_value(" ").unwrap_err();
+    assert_eq!((reason, index), (FieldReason::LeadingWhitespace, 0));
+    assert!(
+        AcceptFormat::STANDARD
+            .read("a")
+            .unwrap_err()
+            .source()
+            .is_none()
+    );
+    assert!(field::read_field_value(" ").unwrap_err().source().is_none());
+}
+
+fn fused_alone<T: std::iter::FusedIterator + Clone>() {}
+
+/// The elements of a list are an iterator that stays done.
+#[test]
+fn the_elements_of_a_list_are_a_fused_iterator() {
+    fused_alone::<ListElements<'static>>();
 }
 
 fn sink<S: Sink>() {}

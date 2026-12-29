@@ -7,8 +7,9 @@ use core::iter::FusedIterator;
 use core::str::FromStr;
 
 use crate::error::MediaTypeParserError;
+use crate::field::spell_token_or_quoted;
 use crate::format::MediaTypeFormat;
-use crate::read::{self, Scanned, is_token_octet, lower_cmp};
+use crate::read::{self, Scanned, lower_cmp};
 use crate::sink::sealed::Append;
 
 /// A media type: a type and a subtype, which RFC 6838 names, and the parameters of RFC 9110
@@ -177,7 +178,7 @@ impl MediaType {
 
     /// Hands each piece of the canonical text to `piece`, in order, so that a write, its length and
     /// `Display` spell the one text.
-    fn spell(&self, piece: &mut impl FnMut(&str)) {
+    pub(crate) fn spell(&self, piece: &mut impl FnMut(&str)) {
         piece(self.type_());
         piece("/");
         piece(self.subtype());
@@ -185,20 +186,7 @@ impl MediaType {
             piece(";");
             piece(name);
             piece("=");
-            if !value.is_empty() && value.bytes().all(is_token_octet) {
-                piece(value);
-            } else {
-                piece("\"");
-                let mut rest = value;
-                while let Some(at) = rest.find(['"', '\\']) {
-                    piece(&rest[..at]);
-                    piece("\\");
-                    piece(&rest[at..=at]);
-                    rest = &rest[at + 1..];
-                }
-                piece(rest);
-                piece("\"");
-            }
+            spell_token_or_quoted(value, piece);
         }
     }
 

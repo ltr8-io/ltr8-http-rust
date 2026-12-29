@@ -2,7 +2,9 @@
 //! reading, but it holds nothing of the text, and a test that compared less would let a refused
 //! octet into it.
 
-use ltr8_http::{MediaType, MediaTypeFormat, MediaTypeParserError};
+use ltr8_http::{
+    Accept, AcceptFormat, FieldSyntaxError, MediaType, MediaTypeFormat, MediaTypeParserError, field,
+};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`. The text starts
 /// with a character beyond ASCII where the grammar admits one before it, so that no index is 0 by
@@ -327,4 +329,244 @@ fn no_path_of_a_refusal_shows_the_text() {
         (112, 24),
         "refusals and constraints"
     );
+}
+
+/// Each refusal of `Accept` and of a media range, by the text refused: its message, and its
+/// `Debug`, whole.
+#[test]
+fn a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text() {
+    let read = |text: &str| AcceptFormat::STANDARD.read(text).unwrap_err();
+    let cases: [(_, &str, &str); 17] = [
+        (
+            read("a/b, c"),
+            "a media range with no slash, at byte 5",
+            "Syntax { reason: NoSlash, index: 5 }",
+        ),
+        (
+            read("/b"),
+            "the type is empty or longer than 127 characters, at byte 0",
+            "Syntax { reason: TypeLength, index: 0 }",
+        ),
+        (
+            read("*/b"),
+            "a character that a type does not hold here, at byte 0",
+            "Syntax { reason: TypeCharacter, index: 0 }",
+        ),
+        (
+            read("a/"),
+            "the subtype is empty or longer than 127 characters, at byte 2",
+            "Syntax { reason: SubtypeLength, index: 2 }",
+        ),
+        (
+            read("a/b*"),
+            "a character that a subtype does not hold here, at byte 3",
+            "Syntax { reason: SubtypeCharacter, index: 3 }",
+        ),
+        (
+            read("a/b "),
+            "whitespace that ends a media range after no semicolon, at byte 3",
+            "Syntax { reason: TrailingWhitespace, index: 3 }",
+        ),
+        (
+            read("a/b c"),
+            "a character where a semicolon or the end belongs, at byte 4",
+            "Syntax { reason: Separator, index: 4 }",
+        ),
+        (
+            read("a/b;c"),
+            "a parameter that is not a name and an equals sign, at byte 5",
+            "Syntax { reason: ParameterName, index: 5 }",
+        ),
+        (
+            read("a/b;c=\"d"),
+            "a quoted value that is not closed, at byte 6",
+            "Syntax { reason: UnclosedQuote, index: 6 }",
+        ),
+        (
+            read("a/b;c=\"\\\u{1}\""),
+            "a backslash that no tab, space or visible character follows, at byte 7",
+            "Syntax { reason: QuotedPair, index: 7 }",
+        ),
+        (
+            read("a/b;c=\"\u{e9}\""),
+            "a character that a quoted value does not hold, at byte 7",
+            "Syntax { reason: QuotedCharacter, index: 7 }",
+        ),
+        (
+            read("a/b;c="),
+            "an equals sign that no value follows, at byte 6",
+            "Syntax { reason: NoValue, index: 6 }",
+        ),
+        (
+            read("a/b;q=1;Q=1"),
+            "a parameter named as an earlier one is, at byte 8",
+            "Syntax { reason: DuplicateParameter, index: 8 }",
+        ),
+        (
+            read("a/b;q=0.1234"),
+            "a weight that is no qvalue, at byte 11",
+            "Syntax { reason: Weight, index: 11 }",
+        ),
+        (
+            AcceptFormat::builder()
+                .min_length(5)
+                .build()
+                .unwrap()
+                .read("a/b")
+                .unwrap_err(),
+            "the text is 3 code points, shorter than min_length, 5",
+            "Length { constraint: MinLength, count: 3, bound: 5 }",
+        ),
+        (
+            read(&"\u{e9}".repeat(1025)),
+            "the text is 1025 code points, longer than max_length, 1024",
+            "Length { constraint: MaxLength, count: 1025, bound: 1024 }",
+        ),
+        (
+            AcceptFormat::builder()
+                .min_length(5)
+                .build()
+                .unwrap()
+                .read("*")
+                .unwrap_err(),
+            "the text is 1 code point, shorter than min_length, 5",
+            "Length { constraint: MinLength, count: 1, bound: 5 }",
+        ),
+    ];
+    for (error, message, debug) in cases {
+        assert_eq!(error.to_string(), message);
+        assert_eq!(format!("{error:?}"), debug);
+    }
+}
+
+/// Each refusal of the field grammar, by the text refused: its message and its `Debug`, whole.
+#[test]
+fn a_refusal_of_the_field_grammar_says_what_and_where_and_nothing_of_the_text() {
+    let quoted = |text: &[u8]| field::read_quoted_string(text).unwrap_err();
+    let value = |text: &[u8]| field::read_field_value(text).unwrap_err();
+    let cases: [(FieldSyntaxError, &str, &str); 11] = [
+        (
+            quoted(b"a"),
+            "a quoted string that does not begin with a quote, at byte 0",
+            "FieldSyntaxError { reason: NoOpeningQuote, index: 0 }",
+        ),
+        (
+            quoted(b"\"a"),
+            "a quoted string that is not closed, at byte 0",
+            "FieldSyntaxError { reason: UnclosedQuote, index: 0 }",
+        ),
+        (
+            quoted(b"\"a\\"),
+            "a backslash that no tab, space or visible character follows, at byte 2",
+            "FieldSyntaxError { reason: QuotedPair, index: 2 }",
+        ),
+        (
+            quoted("\"a\u{e9}\"".as_bytes()),
+            "a character that a quoted string does not hold, at byte 2",
+            "FieldSyntaxError { reason: QuotedCharacter, index: 2 }",
+        ),
+        (
+            quoted(b"\"a\"b"),
+            "a text that goes on after the closing quote, at byte 3",
+            "FieldSyntaxError { reason: AfterClosingQuote, index: 3 }",
+        ),
+        (
+            value(b" a"),
+            "a field value that begins with whitespace, at byte 0",
+            "FieldSyntaxError { reason: LeadingWhitespace, index: 0 }",
+        ),
+        (
+            value(b"a\t"),
+            "a field value that ends in whitespace, at byte 1",
+            "FieldSyntaxError { reason: TrailingWhitespace, index: 1 }",
+        ),
+        (
+            value(b"a\r\n"),
+            "a CR, an LF or a NUL, which no field value holds, at byte 1",
+            "FieldSyntaxError { reason: CrLfOrNul, index: 1 }",
+        ),
+        (
+            value(b"a\x7F"),
+            "a control character, which no field value holds, at byte 1",
+            "FieldSyntaxError { reason: Control, index: 1 }",
+        ),
+        (
+            value(b"ab\xFF"),
+            "a character beyond ASCII, which no field value holds here, at byte 2",
+            "FieldSyntaxError { reason: BeyondAscii, index: 2 }",
+        ),
+        (
+            field::write_token_or_quoted_string(&mut String::new(), "ab\u{0}").unwrap_err(),
+            "a character that a quoted string does not hold, at byte 2",
+            "FieldSyntaxError { reason: QuotedCharacter, index: 2 }",
+        ),
+    ];
+    for (error, message, debug) in cases {
+        assert_eq!(error.to_string(), message);
+        assert_eq!(format!("{error:?}"), debug);
+    }
+}
+
+/// No refusal of `Accept`, of a media range or of the field grammar shows any of the text, by any
+/// read, and none has a cause.
+#[test]
+fn no_refusal_of_accept_or_of_the_field_grammar_shows_the_text() {
+    use std::error::Error;
+
+    let texts = [
+        "SECRETx",
+        "a/SECRETx, SECRETx",
+        "SECRETx\u{e9}/b",
+        "a/SECRETx\u{e9}",
+        "a/b;SECRETx",
+        "a/b;SECRETx=\"\u{e9}\"",
+        "a/b;SECRETx=\"\\\u{1}\"",
+        "a/b;SECRETx=\"x",
+        "a/b;q=SECRETx",
+        "a/b;SECRETx=1;secretx=2",
+        "a/b SECRETx",
+        "a/b;SECRETx=",
+    ];
+    let long = format!("a/SECRETx{}", "\u{e9}".repeat(1100));
+    let short = AcceptFormat::builder().min_length(100).build().unwrap();
+    let mut shown = Vec::new();
+    for text in texts.iter().copied().chain([long.as_str()]) {
+        let errors: Vec<Box<dyn Error>> = vec![
+            Box::new(AcceptFormat::STANDARD.read(text).unwrap_err()),
+            Box::new(AcceptFormat::STANDARD.read(text.as_bytes()).unwrap_err()),
+            Box::new(AcceptFormat::STANDARD.read_media_range(text).unwrap_err()),
+            Box::new(text.parse::<Accept>().unwrap_err()),
+            Box::new(short.read_str(text).unwrap_err()),
+        ];
+        for error in errors {
+            assert!(error.source().is_none());
+            shown.push(format!("{error} {error:?} {error:#?}"));
+        }
+    }
+    for text in ["SECRETx\u{e9}", " SECRETx", "SECRETx ", "SECRETx\r"] {
+        let error = field::read_field_value(text).unwrap_err();
+        assert!(error.source().is_none());
+        shown.push(format!("{error} {error:?} {error:#?}"));
+    }
+    for text in [
+        "SECRETx",
+        "\"SECRETx",
+        "\"SECRETx\u{e9}\"",
+        "\"SECRETx\"x",
+        "\"\\\u{e9}",
+    ] {
+        let error = field::read_quoted_string(text).unwrap_err();
+        shown.push(format!("{error} {error:?} {error:#?}"));
+    }
+    let error =
+        field::write_token_or_quoted_string(&mut String::new(), "SECRETx\u{e9}").unwrap_err();
+    shown.push(format!("{error} {error:?} {error:#?}"));
+    assert_eq!(shown.len(), 75);
+    for shown in shown {
+        for held in [
+            "SECRET", "secret", "\u{e9}", "U+", "\\u{", "\\x", "\u{fffd}",
+        ] {
+            assert!(!shown.contains(held), "{shown} shows {held:?}");
+        }
+    }
 }

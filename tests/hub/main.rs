@@ -1,5 +1,7 @@
 //! Asks the library every case of the hub's conformance suite.
 
+mod accepts;
+mod fields;
 mod suite;
 
 use std::collections::BTreeMap;
@@ -53,39 +55,87 @@ enum Asking {
 }
 
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 16] = [
+const FAMILIES: [(&str, usize); 38] = [
+    ("accept-first-fault", 279),
+    ("accept-lists", 1447),
+    ("accept-names", 1019),
+    ("accept-parameters", 1079),
+    ("accept-qvalues", 2266),
+    ("accept-sampled", 271),
+    ("accept-weights", 262),
     ("beyond-ascii", 169),
+    ("choice-accept-length", 120),
+    ("choice-accept-text", 41),
     ("choice-canonical-text", 32),
+    ("choice-field-obs-text", 239),
     ("choice-length-limit", 97),
     ("choice-obs-text", 64),
+    ("field-octets", 112),
+    ("field-sampled", 305),
+    ("field-values", 803),
     ("first-fault", 39),
     ("host-patterns", 75),
+    ("list-elements", 1231),
     ("media-ranges", 24),
     ("module-tables", 49),
     ("names", 543),
     ("no-utf8", 274),
     ("options", 187),
+    ("ows-chars", 382),
+    ("ows-runs", 542),
     ("parameters", 636),
     ("quoted", 280),
+    ("quoted-strings", 1037),
+    ("ranges-alone", 793),
     ("restricted-names", 326),
     ("rfc-examples", 64),
     ("sampled", 300),
+    ("tchars", 382),
+    ("token-or-quoted-strings", 340),
+    ("token-runs", 542),
+    ("tokens", 1272),
 ];
 
 /// The formats and the cases of each.
-const FORMATS: [(&str, usize); 2] = [("media-type", 2806), ("restricted-name", 353)];
+const FORMATS: [(&str, usize); 18] = [
+    ("accept", 6423),
+    ("accept-text", 41),
+    ("accept-weight", 262),
+    ("field-name", 664),
+    ("field-value", 1086),
+    ("list-elements", 1231),
+    ("media-range", 851),
+    ("media-type", 2806),
+    ("ows-char", 382),
+    ("ows-end", 271),
+    ("ows-start", 271),
+    ("quoted-string", 1309),
+    ("restricted-name", 353),
+    ("tchar", 382),
+    ("token", 664),
+    ("token-end", 271),
+    ("token-or-quoted-string", 385),
+    ("token-start", 271),
+];
 
 #[test]
 fn the_port_answers_every_case() {
     let suite = suite::read(&suite::directory("ltr8-http", "LTR8_HUB_HTTP"));
     let mut failures = Vec::new();
     let (mut skipped, mut octets, mut unspeakable) = (0, 0, 0);
+    // The cases a writer's reason marks, all of them and those run.
+    let (mut quoted_character, mut quoted_character_run) = (0, 0);
     let mut families: BTreeMap<&str, usize> = BTreeMap::new();
     let mut formats: BTreeMap<&str, usize> = BTreeMap::new();
     for case in &suite.cases {
         let family = case.id.split('.').next().expect("a family");
         *families.entry(family).or_default() += 1;
         *formats.entry(case.format.as_str()).or_default() += 1;
+        let marks_quoted_character = case.writes
+            && matches!(&case.answer, Answer::Reason(reason, _) if reason == "QUOTED_CHARACTER");
+        if marks_quoted_character {
+            quoted_character += 1;
+        }
         // The port declares that it lacks `lone_surrogates` and skips what that marks.
         if matches!(case.asked, Asked::LoneSurrogates) {
             skipped += 1;
@@ -93,6 +143,9 @@ fn the_port_answers_every_case() {
         }
         if matches!(case.asked, Asked::Octets(_)) {
             octets += 1;
+        }
+        if marks_quoted_character {
+            quoted_character_run += 1;
         }
         match judge(case) {
             Ok(Asking::Asked) => {}
@@ -120,24 +173,34 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (16, 3159, 3152, 7)
+        (38, 17_923, 17_538, 385)
     );
     // The README's table of capabilities is held to the cases that mark each, and a declaration
     // that marks no case, or a skip that none marks, is a failure.
     assert_eq!(
         suite.capabilities,
         BTreeMap::from([
-            ("lone_surrogates".to_owned(), 7),
-            ("octets".to_owned(), 310)
+            ("QUOTED_CHARACTER".to_owned(), 164),
+            ("lone_surrogates".to_owned(), 385),
+            ("octets".to_owned(), 471)
         ])
     );
-    assert_eq!(skipped, 7, "the declaration marks the cases it skips");
+    assert_eq!(skipped, 385, "the declaration marks the cases it skips");
     assert_eq!(
-        octets, 310,
+        octets, 471,
         "the cases of octets are run, and none is skipped"
     );
+    // The port's writer refuses a value for `QUOTED_CHARACTER`, so it declares no lack of it, and
+    // runs every case the reason marks but the 20 that hold a lone surrogate too.
     assert_eq!(
-        unspeakable, 2,
+        (quoted_character, quoted_character_run),
+        (164, 144),
+        "the cases of a writer's reason are run, but where lone_surrogates marks them"
+    );
+    // Two of a media type, `choice-length-limit.refused.1` and `.2`, and four of `Accept` and a
+    // media range, `choice-accept-length.refused.1`, `.2`, `.9` and `.10`.
+    assert_eq!(
+        unspeakable, 6,
         "the cases of an option below 0 are run, as refusals of the options"
     );
 }
@@ -178,6 +241,7 @@ fn text_case(format: &str, input: &str, answer: Answer, options: Value) -> Case 
         options: options.as_object().expect("an object").clone(),
         asked: Asked::Text(input.into()),
         answer,
+        writes: false,
     }
 }
 
@@ -199,6 +263,7 @@ fn a_case_of_an_option_not_known_fails() {
             options: options.as_object().expect("an object").clone(),
             asked: Asked::Options,
             answer: Answer::Options,
+            writes: false,
         })
         .map(|_| ())
     };
@@ -410,13 +475,29 @@ fn judge(case: &Case) -> Result<Asking, String> {
     match case.format.as_str() {
         "media-type" => {}
         "restricted-name" => return judge_name(case),
+        "tchar"
+        | "ows-char"
+        | "token"
+        | "field-name"
+        | "token-end"
+        | "token-start"
+        | "ows-end"
+        | "ows-start"
+        | "quoted-string"
+        | "field-value"
+        | "token-or-quoted-string" => {
+            return fields::judge(case);
+        }
+        "list-elements" | "media-range" | "accept" | "accept-text" | "accept-weight" => {
+            return accepts::judge(case);
+        }
         other => {
             return Err(format!(
                 "is of the format {other}, which this reader does not know"
             ));
         }
     }
-    if let Asked::Value = &case.asked {
+    if let Asked::Value(_) = &case.asked {
         return Err("is a value to write, which no media type is made from".into());
     }
     let options = match (make(&case.options)?, &case.answer) {
@@ -440,7 +521,9 @@ fn judge(case: &Case) -> Result<Asking, String> {
                 .transpose()?,
         ),
         Answer::Constraint(constraint) => Said::Constraint(constraint_named(constraint)?),
-        Answer::Options | Answer::Written => return Err("states no answer to a read".into()),
+        Answer::Options | Answer::Written(_) => {
+            return Err("states no answer to a read".into());
+        }
     };
     // The reason has an index exactly where the contract says: `NO_SLASH` has none.
     if let Said::Reason(reason, index) = &expected {

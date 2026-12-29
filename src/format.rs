@@ -416,7 +416,10 @@ impl<'a> MediaTypeFormat<'a> {
 
     /// Reads a text of a length the options admit, then judges the options on the media type.
     fn grammar(&self, text: &[u8]) -> Result<Scanned, Fault> {
-        let scanned = read::scan(text).map_err(|(reason, index)| Fault::Syntax(reason, index))?;
+        let scanned = read::scan(text).map_err(|(kind, index)| {
+            let (reason, index) = kind.media_type(index);
+            Fault::Syntax(reason, index)
+        })?;
         match self.broken(
             scanned.type_(text),
             scanned.subtype(text),
@@ -740,6 +743,40 @@ mod tests {
             assert!(are_parts(octets, slash, end), "{text}");
             assert!(!are_parts(octets, slash + 1, end), "{text}");
             assert!(!are_parts(octets, slash, end + 1), "{text}");
+        }
+    }
+
+    /// The suite's `choice-length-limit.write-upper-bound.3` and `.4` state a media type whose
+    /// canonical text is 8,193 code points, which no format a caller makes reads, since none is
+    /// made with a greater `max_length`. A format of the crate's own, of the text's own length,
+    /// reads it here, and the format of the upper bound refuses its write for `max_length`, with
+    /// the text's count, and appends nothing.
+    #[test]
+    fn a_media_type_past_the_upper_bound_is_refused_by_the_write() {
+        let unbounded = MediaTypeFormat {
+            max_length: 8193,
+            ..MediaTypeFormat::STANDARD
+        };
+        let upper = MediaTypeFormat::builder().max_length(8192).build().unwrap();
+        for text in [
+            alloc::format!("a/b;c={}", "d".repeat(8187)),
+            alloc::format!("a/b;c=\"{}e\"", "\\\"".repeat(4092)),
+        ] {
+            assert_eq!(text.chars().count(), 8193);
+            let media_type = unbounded.read(&text).unwrap();
+            let mut sink = alloc::string::String::from("<");
+            assert_eq!(
+                upper.write(&mut sink, &media_type),
+                Err(MediaTypeParserError::Length {
+                    constraint: Constraint::MaxLength,
+                    count: 8193,
+                    bound: 8192,
+                })
+            );
+            assert!(!upper.is_writable(&media_type));
+            assert_eq!(sink, "<");
+            unbounded.write(&mut sink, &media_type).unwrap();
+            assert_eq!(sink[1..], text);
         }
     }
 }

@@ -3,15 +3,17 @@
 `ltr8-http` is a Rust library that reads a media type, the value of a `Content-Type` field:
 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) section 8.3.1 gives its form, its names are
 [RFC 6838](https://www.rfc-editor.org/rfc/rfc6838) section 4.2's, and its structured syntax suffix
-is [RFC 6839](https://www.rfc-editor.org/rfc/rfc6839)'s. It reads a text strictly and refuses it
-with a reason and a place. Its one dependency is
+is [RFC 6839](https://www.rfc-editor.org/rfc/rfc6839)'s. It reads the value of an `Accept` field
+and gives the weight it gives a media type (RFC 9110 section 12.5.1), and answers the questions of
+the field grammar that both are made of (RFC 9110 section 5). It reads a text strictly and refuses
+it with a reason and a place. Its one dependency is
 [ltr8-unicode-units](https://crates.io/crates/ltr8-unicode-units), which counts a text's code
 points and has none of its own. It needs no standard library and uses no `unsafe`.
 
 A media type is a top-level type and a subtype, as in `text/html`, a subtype that may end in a
 suffix that names the syntax beneath it, as `+json` does in `application/ld+json`, and parameters,
 as in `charset=utf-8`. The library reads the value of a field, and no field: it finds no
-`Content-Type` in a message, and it does no content negotiation.
+`Content-Type` in a message, and it chooses no representation for a client.
 
 It is the Rust port of the ltr8-http project, one library in several languages, whose hub is
 [ltr8-io/ltr8-http](https://github.com/ltr8-io/ltr8-http). The documentation of the ltr8 libraries
@@ -223,6 +225,212 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## The field grammar
+
+`ltr8_http::field` answers what RFC 9110 section 5 says of a field, as functions. Each takes a
+text, a `str` or octets, borrowed, and a range of a larger text is a slice of it. An index counts
+bytes from the start of what is given, as every index of the library does.
+
+| Function | Answers |
+|---|---|
+| `is_tchar(c)`, `is_ows_char(c)` | whether a `char` is a `tchar` (section 5.6.2), or a field's whitespace, a space or a tab (section 5.6.3) |
+| `is_token(text)`, `is_field_name(text)` | whether a text is one or more `tchar` (sections 5.6.2 and 5.1) |
+| `token_end(text)`, `token_start(text)` | where a run of `tchar` that begins the text ends, and where one that ends it begins |
+| `ows_end(text)`, `ows_start(text)` | the same of a run of spaces and tabs: the step past the whitespace about a `,` or a `;` |
+| `read_quoted_string(text)` | the value a quoted string (section 5.6.4) quotes, a `Cow<str>`, borrowed where it holds no `quoted-pair` |
+| `read_field_value(text)` | the text as given, a `&str`, where it is a field value (section 5.5), which may be empty |
+| `try_read_quoted_string`, `try_read_field_value`, `is_quoted_string`, `is_field_value` | the same, or `None`, or whether: no error is made |
+| `write_token_or_quoted_string(sink, value)` | appends a value as a media type writes a parameter's: itself where it is a token, and otherwise quoted, a `\` before each `"` and `\` alone |
+| `is_writable_token_or_quoted_string(value)` | whether that write writes it |
+| `list_elements(text)` | the elements of a list (section 5.6.1), each the range of bytes it stands at, by an iterator |
+
+A `tchar` is a letter, a digit or one of ``! # $ % & ' * + - . ^ _ ` | ~``, and a field's
+whitespace is a space and a tab and nothing that `char::is_whitespace` takes. A quoted string is
+`"`, characters and `quoted-pair`s, and `"`: a character in it is a tab, a space or visible ASCII
+but `"` and `\`, and a `quoted-pair` is `\` and a tab, a space or visible ASCII. A field value is
+visible ASCII, with spaces and tabs between and none at either end. Nothing beyond ASCII is read in
+either: RFC 9110 admits `obs-text`, the octets 0x80 to 0xFF, and the library refuses it, as the
+media type does. A media type's parameters are read and written by these same rules, through the
+same code, so the two cannot part.
+
+**The list** is split and not judged, as a recipient reads it: elements separated by commas, with
+whitespace beside a comma, and empty elements, which are skipped. A `"` opens a quoted string
+wherever it stands, and a comma in one separates nothing; a quoted string never closed runs to the
+end. Whitespace at either end of the field is handed over with the element beside it, and a
+control or a character beyond ASCII is its element's, each for the caller to judge by the
+element's grammar. It is RFC 9110's list, not RFC 9651's List, and a comment's parentheses
+delimit nothing in it. It is for a field whose elements are tokens, parameters and quoted strings,
+as `Accept`'s are, and not for one whose element may hold a `"` or a `\` that is no quoted
+string's: an entity-tag may end in `\` (section 8.8.3), so in `"abc\", "x"` the list takes the `\`
+to escape the `"` and finds one element where `If-None-Match` holds two.
+
+```rust
+use ltr8_http::{FieldReason, field};
+
+assert!(field::is_token("no-cache"));
+assert!(field::is_field_name("Content-Type"));
+assert_eq!(field::read_quoted_string("\"a \\\"b\\\"\"")?, "a \"b\"");
+let mut text = String::new();
+field::write_token_or_quoted_string(&mut text, "a b")?;
+assert_eq!(text, "\"a b\"");
+assert_eq!(field::ows_end(" \tb"), 2);
+let elements: Vec<_> = field::list_elements(" , a, \"b,c\"").collect();
+assert_eq!(elements, [3..4, 6..11]);
+let refused = field::read_field_value("a\r\nb").unwrap_err();
+assert_eq!((refused.reason, refused.index), (FieldReason::CrLfOrNul, 1));
+# Ok::<(), ltr8_http::FieldSyntaxError>(())
+```
+
+RFC 9651's structured fields have a Token and a String of their own, and neither is this grammar's:
+its Token begins with a letter or `*` and may hold `:` and `/`, and its String admits no tab and
+escapes only `"` and `\`. No function here reads a structured field.
+
+A refusal is a `FieldSyntaxError`, a `#[non_exhaustive]` struct of a `reason` and an `index`, which
+holds nothing of the text. Faults are met from the left: a field value's leading whitespace first,
+then each character, then trailing whitespace.
+
+| Reason | What is wrong | Index |
+|---|---|---|
+| `NoOpeningQuote` | the text does not begin with `"` | 0 |
+| `UnclosedQuote` | the quoted string has no closing `"` | the opening `"` |
+| `QuotedPair` | a `\` not followed by a tab, a space or visible ASCII | the `\` |
+| `QuotedCharacter` | a control, DEL or a character beyond ASCII in a quoted string, or in a value `write_token_or_quoted_string` is given | that character |
+| `AfterClosingQuote` | the text goes on after the closing `"` | the byte after it |
+| `LeadingWhitespace` | the field value begins with a space or a tab | 0 |
+| `TrailingWhitespace` | the field value ends in spaces or tabs | the first of them |
+| `CrLfOrNul` | a CR, an LF or a NUL in the field value, which RFC 9110 calls dangerous | that character |
+| `Control` | another control, or DEL, in the field value | that character |
+| `BeyondAscii` | a character beyond ASCII in the field value | that character |
+
+`FieldReason` is `#[non_exhaustive]`: a minor version may add a reason. A refused write appends
+nothing.
+
+## Accept
+
+`AcceptFormat::STANDARD.read(text)` reads the value of an `Accept` field (RFC 9110 section
+12.5.1): the media ranges it lists, in the order it gives them, each with its weight.
+`accept.weight(&media_type)` is the weight the field gives a media type, in thousandths.
+
+```rust
+use ltr8_http::{AcceptFormat, AcceptParserError, AcceptReason, MediaTypeFormat};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let text = "text/html, application/xhtml+xml, application/xml;q=0.9, */*;q=0.8";
+    let accept = AcceptFormat::STANDARD.read(text)?;
+    let types = MediaTypeFormat::STANDARD;
+    assert_eq!(accept.weight(&types.read("text/html")?), 1000);
+    assert_eq!(accept.weight(&types.read("application/xml")?), 900);
+    assert_eq!(accept.weight(&types.read("image/png")?), 800);
+    assert_eq!(accept.ranges()[3].type_(), "*");
+    assert_eq!(accept.to_string(), text);
+
+    // One range alone, as a caller that splits the list reads each element.
+    let range = AcceptFormat::STANDARD.read_media_range("Text/*; Q=0.50")?;
+    assert_eq!((range.subtype(), range.weight()), ("*", 500));
+    assert!(range.matches(&types.read("text/plain")?));
+    assert_eq!(range.to_string(), "text/*;q=0.5");
+
+    // A weight is a qvalue, read by its grammar, and a refusal gives a reason and a byte index.
+    assert!(matches!(
+        AcceptFormat::STANDARD.read("text/html;q=0.1234"),
+        Err(AcceptParserError::Syntax { reason: AcceptReason::Weight, index: 17, .. })
+    ));
+    Ok(())
+}
+```
+
+**The text is the field's combined value.** A request may carry `Accept` on several field lines.
+Its value is the lines' values in order, joined by commas (RFC 9110 sections 5.2 and 5.3), so a
+caller with several lines joins them with `", "` and reads the one text.
+
+**A media range** is `*/*`, `type/*` or `type/subtype`, each with parameters. It is a `MediaRange`,
+a type of its own, since a range is a pattern over media types and not one: a `MediaTypeFormat`
+refuses it, with the reason `MediaRange`. Its type and subtype are RFC 6838 names, as a media
+type's are, or `*`; `*/html` is no range. Its parameters are read and compared as a media type's
+are. A parameter named `q`, in any case and wherever it stands, is the range's weight and no
+parameter of it, as RFC 9110 section 12.5.1 has a recipient read it: `text/html;q=0.5;level=1` is
+`text/html;level=1` at 0.5. A second `q` is a repeated parameter.
+
+**A weight** is RFC 9110 section 12.4.2's `qvalue`: `0` or `1`, then optionally `.` and up to three
+digits, all zero after a `1`. It is read by that grammar and by no reader of a number, so `NaN`,
+`.5`, `1e0`, `0.1234`, `1.001`, `2` and the quoted `"0.5"` are refused, and `0.` and `1.` are
+read. `weight()` is a `u16` of thousandths, 0 to 1,000, and 1,000 where the range has no `q`: three
+places are all a weight has, so it holds each exactly, and weights compare as integers.
+
+**The list** is read by `field::list_elements`, RFC 9110 section 5.6.1's rule for a recipient:
+empty elements, as in `text/html, , */*`, are counted for nothing, and so is whitespace beside a
+comma. Section 5.5 has the parser of a field line exclude the whitespace at its ends, so a value
+handed over has none, and the library refuses whitespace at the ends of the text beside no comma:
+`" text/html"` and `"text/html "` are refused, and `"text/html, "` and `" ,text/html"` are read.
+
+**The weight of a media type** is that of the most specific range that matches it. A range matches
+a media type whose type is the range's, or the range's is `*`, whose subtype is the range's, or the
+range's is `*`, and which has each of the range's parameters with the same value. `type/subtype` is
+more specific than `type/*`, which is more specific than `*/*`; of two of one kind, the one with
+more parameters is the more specific; and of two as specific, the first in the field. A media type
+no range matches has the weight 0 (section 12.4.3). RFC 9110's Table 5 is a test, with the weight of
+`text/html;level=3` as the verified erratum 7138 corrects it, 0.3.
+
+**Present and empty, or absent.** The empty text, or one of empty elements alone such as `,`, is
+an `Accept` of no range, and every media type's weight is then 0. So a caller that serves only
+where the weight is above 0 answers a client that sends an empty `Accept` with 406 (Not
+Acceptable), which section 12.4.1 allows, as it allows disregarding the field; which to do is the
+caller's, and `accept.ranges().is_empty()` tells it that it has this case. A request with no
+`Accept` field has no preference, which is no `Accept` value. The library has no method that
+chooses a representation.
+
+| Method | Answers |
+|---|---|
+| `read(text)` | the field, a `Result<Accept, AcceptParserError>` |
+| `read_media_range(text)` | one element of the list alone, a `Result<MediaRange, _>`, by the code `read` reads each element with |
+| `read_str(text)` | the text as given, borrowed, judged as `read` judges it |
+| `try_read`, `try_read_media_range`, `try_read_str` | the same, or `None`: no error is made |
+| `is_valid(text)`, `is_valid_media_range(text)` | whether the read reads it |
+| `write(sink, &accept)`, `write_media_range(sink, &range)` | appends the canonical text to a `String` or a `Vec<u8>` |
+| `write_str(sink, text)` | appends the text as given, where `read_str` reads it |
+| `is_writable(&accept)`, `is_writable_media_range(&range)`, `is_writable_str(text)` | whether the write writes it |
+
+An `AcceptFormat` has `min_length` and `max_length`, as a `MediaTypeFormat` has: 1,024 code points
+by default and 8,192 at most, judged before anything else. Its builder, its accessors, `STANDARD`
+and `Default` are as a media type's format's. A range alone is held to the same bounds, holds no
+comma outside a quoted string, no whitespace at its start and none at its end after no `;`, and
+the empty text is no range.
+
+**What a write writes.** The canonical text of a range is its media type's, then `;q=` and the
+weight in the fewest digits where it is not 1, as `;q=0` and `;q=0.05`; of a field, its ranges
+joined by `", "`. `Display` writes it too, held to no bound. The format's read of it answers an
+equal value. A write is held to the length of the canonical text, which may part from the text
+read: `a/b,a/b`, of 7 code points, is written `a/b, a/b`, of 8, so a format with a `max_length` of
+7 reads it and refuses to write it, and a range read under a `min_length` may be written shorter.
+`read_str` and `write_str` go both ways under every option. A refused write appends nothing.
+
+**Refused** with an `AcceptParserError`: `Syntax { reason, index }`, whose `AcceptReason` holds the
+reasons of a media type by their names but `MediaRange`, of the range they are found in, and
+`Weight`, a `q` whose value is no weight, at the first byte the `qvalue` grammar does not take, or
+at the `"` of a quoted one; or `Length { constraint, count, bound }`, as a media type's. The ranges
+are judged from the left, each wholly before the next, and each as a media type is, its weight
+last. An index counts bytes from the start of the field. `NoSlash` is at the start of its range,
+since a field has a place for every range. A refusal holds nothing of the text.
+
+**A lenient reading.** `read` refuses the field for one malformed element. A caller that would
+rather drop such an element walks the list itself and reads each element alone, which RFC 9110
+section 2.4 allows: "Unless noted otherwise, a recipient MAY attempt to recover a usable protocol
+element from an invalid construct." Over a field that `read` reads, it gives the same ranges:
+
+```rust
+use ltr8_http::{AcceptFormat, MediaRange, field};
+
+let text = "text/html;q=0.9, image/png;q=2, */*;q=0.1";
+let ranges: Vec<MediaRange> = field::list_elements(text)
+    .filter_map(|at| AcceptFormat::STANDARD.try_read_media_range(&text[at]))
+    .collect();
+assert_eq!(ranges.len(), 2);
+assert_eq!(ranges[1].weight(), 100);
+```
+
+The kept ranges are a `Vec<MediaRange>` and not an `Accept`: the library makes no `Accept` of
+ranges a caller holds.
+
 ## The public surface
 
 | Item | What it is |
@@ -237,11 +445,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Constraint` | Which option a text or a media type breaks: `MinLength` and `MaxLength` in a `Length`, the others in a `Constraint` |
 | `BuildError` | Options that make no format, with a message that says why |
 | `is_media_type_name(text)` | Whether a text is RFC 6838 section 4.2's `restricted-name` |
+| `AcceptFormat` | The format of `Accept`: `STANDARD`, `builder()`, `min_length()`, `max_length()`, and the reads and writes above. `Copy`, `Eq`, `Hash`, `Debug`, `Default` |
+| `AcceptFormatBuilder` | `min_length(n)`, `max_length(n)`, each a `u64`, then `build()`, a `Result` |
+| `Accept` | An `Accept` field, made only by a read. `ranges()`, `weight(&media_type)`, `Clone`, `Display`, `Eq`, `Hash`, and `FromStr`, the read of `STANDARD` |
+| `MediaRange` | A media range and its weight. `type_()`, `subtype()`, `parameters()`, `parameter(name)`, `weight()`, `matches(&media_type)`, `Clone`, `Display`, `Eq`, `Hash`, `FromStr` |
+| `AcceptParserError` | `Syntax { reason, index }` or `Length { constraint, count, bound }` |
+| `AcceptReason` | Why a text is no `Accept` or no media range |
+| `field` | The module of the field grammar's functions, and `ListElements`, the iterator of `list_elements` |
+| `FieldSyntaxError`, `FieldReason` | Why a text is no quoted string or no field value, or a value is not written, and where |
 
 `MediaType` is a type of the library's own, since Rust has no type for a media type, and it holds
-its parts in two allocations. `MediaTypeFormat` borrows its lists, so it is `Copy`, and a `static`
-can hold one. The error and the enums are `#[non_exhaustive]`: a minor version may add a reason, a
-constraint or a kind, and a caller that matches every one keeps a default arm.
+its parts in two allocations; `Accept` and `MediaRange` are too, a range a media type and its
+weight, and a field a `Vec` of ranges made once at its size. `MediaTypeFormat` borrows its lists, so
+it is `Copy`, and a `static` can hold one. The errors and the enums are `#[non_exhaustive]`: a minor
+version may add a reason, a constraint or a kind, and a caller that matches every one keeps a
+default arm.
 
 ## From 1.0
 
@@ -461,6 +679,19 @@ compare each name with every other, or hold a list of 4 KB on the stack at every
 `a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`
 holds the rule and the bound of 1,024.
 
+`AcceptFormat` judges each range so, a weight among its parameters and a type or a subtype of `*`
+where a range admits it. A judgement of a field makes the two lists for each element with room, up
+to the first refused, each given back before the next, and no list of ranges; a field of 8,192 code
+points makes 2,048 allocations at most, since an element with room is at least seven octets and a
+comma, 12,288 bytes for `a/b;;;;` given 1,024 times. The calls that judge a text are `is_valid`,
+`read_str`, `try_read_str`, `write_str`, `is_writable_str`, `read`, `try_read`,
+`is_valid_media_range`, `read_media_range` and `try_read_media_range`; a read that answers a value
+makes its allocations beside them. A write of a value and a check of one allocate nothing, but what
+the sink grows by. A refused `read` and `read_media_range` count the whole text for the error's
+`count`, as a media type's does, at the same cost.
+`a_judgement_of_a_field_or_a_range_allocates_nothing_but_the_two_lists_of_each_with_room` holds
+the rule and the bound.
+
 ## Origin
 
 This port is written from the hub's documents, its
@@ -468,8 +699,9 @@ This port is written from the hub's documents, its
 [`docs/differences.md`](https://github.com/ltr8-io/ltr8-http/blob/main/docs/differences.md), from
 its conformance suite,
 [`conformance/cases/`](https://github.com/ltr8-io/ltr8-http/tree/main/conformance/cases) and the
-contract in its README, and from the RFC Editor's text of RFC 9110 sections 5.6 and 8.3, RFC 6838
-sections 4.2 and 4.3, and RFC 6839. No other port is its reference.
+contract in its README, and from the RFC Editor's text of RFC 9110 sections 5.1, 5.5, 5.6, 8.3,
+12.4.2 and 12.5.1 with its verified erratum 7138, RFC 6838 sections 4.2 and 4.3, and RFC 6839. No
+other port is its reference.
 
 ## Requirements
 

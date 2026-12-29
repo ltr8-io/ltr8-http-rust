@@ -1,40 +1,87 @@
-//! The grammar: one pass over the octets of a text, in the order the hub's contract judges them.
-//! No octet is decoded. Each is judged alone, and a character that is more than one octet is
-//! refused at its first.
+//! The grammar of a media type and of a media range: one pass over the octets of a text, in the
+//! order the hub's contract judges them. No octet is decoded. Each is judged alone, and a character
+//! that is more than one octet is refused at its first. The field grammar's rules, of a token, of
+//! whitespace and of a quoted string, are `field`'s, which both read by.
 
 use alloc::vec::Vec;
 
 use ltr8_unicode_units::is_longer_than_code_points_bytes;
 
-use crate::error::Reason;
+use crate::error::{AcceptReason, Reason};
+use crate::field::{QuoteFault, is_token_octet, ows_end_from, quoted_end};
 
-/// A refusal: its reason, and its index where it has one.
-pub(crate) type Fault = (Reason, Option<usize>);
+/// Why a media type or a media range is refused: the reasons of both, which each maps to its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    NoSlash,
+    MediaRange,
+    TypeLength,
+    TypeCharacter,
+    SubtypeLength,
+    SubtypeCharacter,
+    TrailingWhitespace,
+    Separator,
+    ParameterName,
+    UnclosedQuote,
+    QuotedPair,
+    QuotedCharacter,
+    NoValue,
+    DuplicateParameter,
+    Weight,
+}
+
+impl Kind {
+    /// The media type's reason, and its index where it has one: `NoSlash` has none.
+    pub(crate) fn media_type(self, index: usize) -> (Reason, Option<usize>) {
+        let reason = match self {
+            Self::NoSlash => return (Reason::NoSlash, None),
+            Self::MediaRange => Reason::MediaRange,
+            Self::TypeLength => Reason::TypeLength,
+            Self::TypeCharacter => Reason::TypeCharacter,
+            Self::SubtypeLength => Reason::SubtypeLength,
+            Self::SubtypeCharacter => Reason::SubtypeCharacter,
+            Self::TrailingWhitespace => Reason::TrailingWhitespace,
+            Self::Separator => Reason::Separator,
+            Self::ParameterName => Reason::ParameterName,
+            Self::UnclosedQuote => Reason::UnclosedQuote,
+            Self::QuotedPair => Reason::QuotedPair,
+            Self::QuotedCharacter => Reason::QuotedCharacter,
+            Self::NoValue => Reason::NoValue,
+            // A media type has no weight: its `q` is a parameter like any other.
+            Self::DuplicateParameter | Self::Weight => Reason::DuplicateParameter,
+        };
+        (reason, Some(index))
+    }
+
+    /// The media range's reason. A range has no `MediaRange`: its `*` is read.
+    pub(crate) fn accept(self) -> AcceptReason {
+        match self {
+            Self::NoSlash => AcceptReason::NoSlash,
+            Self::TypeLength => AcceptReason::TypeLength,
+            Self::TypeCharacter | Self::MediaRange => AcceptReason::TypeCharacter,
+            Self::SubtypeLength => AcceptReason::SubtypeLength,
+            Self::SubtypeCharacter => AcceptReason::SubtypeCharacter,
+            Self::TrailingWhitespace => AcceptReason::TrailingWhitespace,
+            Self::Separator => AcceptReason::Separator,
+            Self::ParameterName => AcceptReason::ParameterName,
+            Self::UnclosedQuote => AcceptReason::UnclosedQuote,
+            Self::QuotedPair => AcceptReason::QuotedPair,
+            Self::QuotedCharacter => AcceptReason::QuotedCharacter,
+            Self::NoValue => AcceptReason::NoValue,
+            Self::DuplicateParameter => AcceptReason::DuplicateParameter,
+            Self::Weight => AcceptReason::Weight,
+        }
+    }
+}
+
+/// A refusal: its kind, and its index, in bytes from the start of the text scanned.
+pub(crate) type Fault = (Kind, usize);
 
 /// The longest type or subtype, in characters, which RFC 6838 section 4.2 gives.
 pub(crate) const NAME_MAX: usize = 127;
 
-/// RFC 9110 section 5.6.2's `tchar`.
-pub(crate) const fn is_token_octet(octet: u8) -> bool {
-    octet.is_ascii_alphanumeric()
-        || matches!(
-            octet,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
-}
+/// The weight of a range with no `q`, and the greatest: 1, in thousandths.
+pub(crate) const ONE: u16 = 1000;
 
 /// RFC 6838 section 4.2's `restricted-name-chars`, which the first character of a name is a
 /// narrower set of.
@@ -97,8 +144,7 @@ pub(crate) fn judge_name(name: &[u8]) -> Result<(), NameFault> {
 }
 
 /// A parameter, as where its name and its value stand in the text. A position fits 16 bits: a text
-/// is judged first to be of at most 8,192 code points, and every octet of a media type that is read
-/// is ASCII, so no position is past octet 8,192.
+/// is judged first to be of at most 8,192 code points, which are at most 32,768 octets.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Param {
     pub name: (u16, u16),
@@ -118,17 +164,19 @@ impl Param {
     }
 }
 
-/// What a text that is a media type is made of, as places in it.
+/// What a text that is a media type or a media range is made of, as places in it.
 #[derive(Debug)]
 pub(crate) struct Scanned {
     /// The `/`.
     pub slash: usize,
     /// Where the subtype ends: at a `;`, a space, a tab or the end of the text.
     pub subtype_end: usize,
-    /// The parameters in the order of the text, none of them empty.
+    /// The parameters in the order of the text, none of them empty, and of a range none its weight.
     pub params: Vec<Param>,
     /// The places in `params` of the parameters in ascending order of their lower case names.
     pub order: Vec<u16>,
+    /// A range's weight, in thousandths: 1,000 where it has no `q`, and of a media type always.
+    pub weight: u16,
 }
 
 impl Scanned {
@@ -157,11 +205,10 @@ pub(crate) fn lower_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
         .cmp(b.iter().map(u8::to_ascii_lowercase))
 }
 
-/// Reads the text, whose length the caller has judged to be at most 8,192 code points, which are
-/// at most 32,768 octets. A media type is ASCII, so a parameter begins only after octets that the
-/// read has accepted, each one code point, and none begins past octet 8,192. The faults are
-/// found in this order: the `/`, a media range, the type, the subtype, then the parameters from the
-/// left, each one wholly before the next.
+/// Reads the text as a media type. Its length the caller has judged to be at most 8,192 code
+/// points, which are at most 32,768 octets, so every place fits 16 bits. The faults are found in
+/// this order: the `/`, a media range, the type, the subtype, then the parameters from the left,
+/// each one wholly before the next.
 pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {
     assert!(
         text.len() <= usize::from(u16::MAX),
@@ -170,48 +217,127 @@ pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {
     let slash = text
         .iter()
         .position(|&octet| octet == b'/')
-        .ok_or((Reason::NoSlash, None))?;
+        .ok_or((Kind::NoSlash, 0))?;
     let subtype_start = slash + 1;
-    let subtype_end = text[subtype_start..]
-        .iter()
-        .position(|&octet| matches!(octet, b';' | b' ' | b'\t'))
-        .map_or(text.len(), |at| subtype_start + at);
+    let subtype_end = subtype_end(text, subtype_start);
     if &text[..slash] == b"*" {
-        return Err((Reason::MediaRange, Some(0)));
+        return Err((Kind::MediaRange, 0));
     }
     if &text[subtype_start..subtype_end] == b"*" {
-        return Err((Reason::MediaRange, Some(subtype_start)));
+        return Err((Kind::MediaRange, subtype_start));
     }
-    match judge_name(&text[..slash]) {
-        Ok(()) => {}
-        Err(NameFault::Length) => return Err((Reason::TypeLength, Some(0))),
-        Err(NameFault::Character(at)) => return Err((Reason::TypeCharacter, Some(at))),
-    }
-    match judge_name(&text[subtype_start..subtype_end]) {
-        Ok(()) => {}
-        Err(NameFault::Length) => return Err((Reason::SubtypeLength, Some(subtype_start))),
-        Err(NameFault::Character(at)) => {
-            return Err((Reason::SubtypeCharacter, Some(subtype_start + at)));
-        }
-    }
-    let (params, order) = parameters(text, subtype_end)?;
+    judge_type(text, slash)?;
+    judge_subtype(text, slash, subtype_end)?;
+    let (params, order, _) = parameters(text, subtype_end, false)?;
     Ok(Scanned {
         slash,
         subtype_end,
         params,
         order,
+        weight: ONE,
     })
 }
 
-fn skip_whitespace(text: &[u8], mut at: usize) -> usize {
-    while at < text.len() && matches!(text[at], b' ' | b'\t') {
-        at += 1;
+/// Reads the text as one media range and its weight, an element of `Accept` read alone, whose
+/// length the caller has judged as `scan`'s. It is judged as a media type is, in the same order
+/// and by the same code, but that a `*` is read where the range's grammar admits it, a `q` is the
+/// weight and no parameter, and the weight's value is judged last, after every parameter.
+pub(crate) fn scan_range(text: &[u8]) -> Result<Scanned, Fault> {
+    assert!(
+        text.len() <= usize::from(u16::MAX),
+        "the length is judged before the text is read"
+    );
+    let slash = text
+        .iter()
+        .position(|&octet| octet == b'/')
+        .ok_or((Kind::NoSlash, 0))?;
+    let subtype_end = subtype_end(text, slash + 1);
+    let any_subtype = &text[slash + 1..subtype_end] == b"*";
+    // A `*` type stands only before a `*` subtype: `*/html` is no range, and its `*` is no type's
+    // character.
+    let any_type = any_subtype && &text[..slash] == b"*";
+    if !any_type {
+        judge_type(text, slash)?;
     }
-    at
+    if !any_subtype {
+        judge_subtype(text, slash, subtype_end)?;
+    }
+    let (params, order, weight) = parameters(text, subtype_end, true)?;
+    let weight = match weight {
+        None => ONE,
+        Some((from, to)) => qvalue(&text[from..to]).map_err(|at| (Kind::Weight, from + at))?,
+    };
+    Ok(Scanned {
+        slash,
+        subtype_end,
+        params,
+        order,
+        weight,
+    })
 }
 
-/// `*( OWS ";" OWS [ parameter ] )` from `at`, which is where the subtype ends.
-fn parameters(text: &[u8], mut at: usize) -> Result<(Vec<Param>, Vec<u16>), Fault> {
+/// Where the subtype that begins at `start` ends: the first `;`, space or tab, or the end.
+fn subtype_end(text: &[u8], start: usize) -> usize {
+    text[start..]
+        .iter()
+        .position(|&octet| matches!(octet, b';' | b' ' | b'\t'))
+        .map_or(text.len(), |at| start + at)
+}
+
+fn judge_type(text: &[u8], slash: usize) -> Result<(), Fault> {
+    match judge_name(&text[..slash]) {
+        Ok(()) => Ok(()),
+        Err(NameFault::Length) => Err((Kind::TypeLength, 0)),
+        Err(NameFault::Character(at)) => Err((Kind::TypeCharacter, at)),
+    }
+}
+
+fn judge_subtype(text: &[u8], slash: usize, subtype_end: usize) -> Result<(), Fault> {
+    let start = slash + 1;
+    match judge_name(&text[start..subtype_end]) {
+        Ok(()) => Ok(()),
+        Err(NameFault::Length) => Err((Kind::SubtypeLength, start)),
+        Err(NameFault::Character(at)) => Err((Kind::SubtypeCharacter, start + at)),
+    }
+}
+
+/// RFC 9110 section 12.4.2's `qvalue`, `( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] )`, in
+/// thousandths, read by its grammar and by no parser of a number; or the place in the value of the
+/// first octet the grammar does not admit where it stands, the one past the third decimal digit
+/// included. Three decimal places are all a `qvalue` has, so the thousandths hold each exactly.
+pub(crate) fn qvalue(value: &[u8]) -> Result<u16, usize> {
+    let ones = match value.first() {
+        Some(b'0') => 0,
+        Some(b'1') => ONE,
+        _ => return Err(0),
+    };
+    match value.get(1) {
+        None => return Ok(ones),
+        Some(b'.') => {}
+        Some(_) => return Err(1),
+    }
+    let greatest = if ones == ONE { b'0' } else { b'9' };
+    let mut weight = ones;
+    let mut place = 100;
+    for (at, &digit) in value.iter().enumerate().skip(2) {
+        if place == 0 || !(b'0'..=greatest).contains(&digit) {
+            return Err(at);
+        }
+        weight += u16::from(digit - b'0') * place;
+        place /= 10;
+    }
+    Ok(weight)
+}
+
+/// `*( OWS ";" OWS [ parameter ] )` from `at`, which is where the subtype ends. Of a range, a
+/// parameter named `q` in any case is its weight: its value, quotes and all, is answered apart and
+/// judged by the caller, and a second one is a repeated name.
+#[allow(clippy::type_complexity)]
+fn parameters(
+    text: &[u8],
+    mut at: usize,
+    range: bool,
+) -> Result<(Vec<Param>, Vec<u16>, Option<(usize, usize)>), Fault> {
     // A parameter is at least four octets, `;a=b`, and begins at a `;`. So no text holds more than
     // either number, and the list is made once.
     let semicolons = text[at..].iter().filter(|&&octet| octet == b';').count();
@@ -220,22 +346,23 @@ fn parameters(text: &[u8], mut at: usize) -> Result<(Vec<Param>, Vec<u16>), Faul
     // The names so far, in order, so that a name is found among them by halving and the order of
     // the value is made as the names are read.
     let mut order: Vec<u16> = Vec::with_capacity(most);
+    let mut weight = None;
     loop {
         let before = at;
-        at = skip_whitespace(text, at);
+        at = ows_end_from(text, at);
         if at == text.len() {
             return if at > before {
-                Err((Reason::TrailingWhitespace, Some(before)))
+                Err((Kind::TrailingWhitespace, before))
             } else {
-                Ok((params, order))
+                Ok((params, order, weight))
             };
         }
         if text[at] != b';' {
-            return Err((Reason::Separator, Some(at)));
+            return Err((Kind::Separator, at));
         }
-        at = skip_whitespace(text, at + 1);
+        at = ows_end_from(text, at + 1);
         if at == text.len() {
-            return Ok((params, order));
+            return Ok((params, order, weight));
         }
         if text[at] == b';' {
             continue;
@@ -246,32 +373,46 @@ fn parameters(text: &[u8], mut at: usize) -> Result<(Vec<Param>, Vec<u16>), Faul
         }
         let name_end = at;
         if name_end == name_start || name_end == text.len() || text[name_end] != b'=' {
-            return Err((Reason::ParameterName, Some(name_end)));
+            return Err((Kind::ParameterName, name_end));
         }
         at += 1;
         if at == text.len() {
-            return Err((Reason::NoValue, Some(at)));
+            return Err((Kind::NoValue, at));
         }
+        let value_start = at;
         let (value, escaped) = if text[at] == b'"' {
-            let (end, escaped) = quoted(text, at)?;
+            let (end, escaped) = quoted_end(text, at).map_err(|(fault, index)| {
+                let kind = match fault {
+                    QuoteFault::Unclosed => Kind::UnclosedQuote,
+                    QuoteFault::Pair => Kind::QuotedPair,
+                    QuoteFault::Character => Kind::QuotedCharacter,
+                };
+                (kind, index)
+            })?;
             let value = (place(at + 1), place(end - 1));
             at = end;
             (value, escaped)
         } else {
-            let value_start = at;
             while at < text.len() && is_token_octet(text[at]) {
                 at += 1;
             }
             if at == value_start {
-                return Err((Reason::NoValue, Some(at)));
+                return Err((Kind::NoValue, at));
             }
             ((place(value_start), place(at)), false)
         };
         let name = &text[name_start..name_end];
+        if range && name.eq_ignore_ascii_case(b"q") {
+            if weight.is_some() {
+                return Err((Kind::DuplicateParameter, name_start));
+            }
+            weight = Some((value_start, at));
+            continue;
+        }
         let found = order
             .binary_search_by(|&earlier| lower_cmp(params[usize::from(earlier)].name(text), name));
         let slot = match found {
-            Ok(_) => return Err((Reason::DuplicateParameter, Some(name_start))),
+            Ok(_) => return Err((Kind::DuplicateParameter, name_start)),
             Err(slot) => slot,
         };
         order.insert(slot, place(params.len()));
@@ -280,31 +421,6 @@ fn parameters(text: &[u8], mut at: usize) -> Result<(Vec<Param>, Vec<u16>), Faul
             value,
             escaped,
         });
-    }
-}
-
-/// A quoted string whose `"` opens at `open`: the place after its closing `"`, and whether it holds
-/// a `quoted-pair`. The first fault from the left is the one given, so a string that is not closed
-/// and holds a character it may not is refused for that character.
-fn quoted(text: &[u8], open: usize) -> Result<(usize, bool), Fault> {
-    let mut at = open + 1;
-    let mut escaped = false;
-    loop {
-        let Some(&octet) = text.get(at) else {
-            return Err((Reason::UnclosedQuote, Some(open)));
-        };
-        match octet {
-            b'"' => return Ok((at + 1, escaped)),
-            b'\\' => match text.get(at + 1) {
-                Some(b'\t' | b' ' | b'!'..=b'~') => {
-                    escaped = true;
-                    at += 2;
-                }
-                _ => return Err((Reason::QuotedPair, Some(at))),
-            },
-            b'\t' | b' ' | b'!'..=b'~' => at += 1,
-            _ => return Err((Reason::QuotedCharacter, Some(at))),
-        }
     }
 }
 

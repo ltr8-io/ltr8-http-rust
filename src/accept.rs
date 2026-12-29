@@ -55,6 +55,17 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// assert_eq!(accept.to_string(), "text/html, application/*;q=0.9, */*;q=0.1");
 /// # Ok::<(), ltr8_http::AcceptParserError>(())
 /// ```
+///
+/// An `Accept` is made by a read alone, so a write is never handed one that no read gives. Its
+/// field is private, and it has no default:
+///
+/// ```compile_fail,E0451
+/// let _ = ltr8_http::Accept { ranges: Vec::new() };
+/// ```
+///
+/// ```compile_fail,E0599
+/// let _ = ltr8_http::Accept::default();
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Accept {
     ranges: Vec<MediaRange>,
@@ -142,6 +153,17 @@ impl FromStr for Accept {
 /// is written, then `;q=` and the weight in the fewest digits where it is not 1 (`0`, `0.5`,
 /// `0.05`, `0.001`). It is never longer than the text read. [`FromStr`] reads as
 /// [`AcceptFormat::STANDARD`]'s `read_media_range` does.
+///
+/// Its fields are private, and it has no default:
+///
+/// ```compile_fail,E0451
+/// let media = ltr8_http::MediaTypeFormat::STANDARD.read("a/b").unwrap();
+/// let _ = ltr8_http::MediaRange { media, weight: 1001 };
+/// ```
+///
+/// ```compile_fail,E0599
+/// let _ = ltr8_http::MediaRange::default();
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MediaRange {
     /// The type, the subtype and the parameters, held as a media type's are, `*` among them.
@@ -341,6 +363,13 @@ fn display(f: &mut fmt::Formatter<'_>, spell: impl Fn(&mut dyn FnMut(&str))) -> 
 ///     Err(AcceptParserError::Syntax { reason: AcceptReason::Weight, index: 17, .. }),
 /// ));
 /// # Ok::<(), AcceptParserError>(())
+/// ```
+///
+/// A format is made by its builder alone, which refuses options that admit nothing, so its fields
+/// are private:
+///
+/// ```compile_fail,E0451
+/// let _ = ltr8_http::AcceptFormat { min_length: 9, max_length: 1 };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AcceptFormat {
@@ -705,5 +734,49 @@ impl AcceptFormatBuilder {
             min_length,
             max_length,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::String;
+
+    /// The suite's `choice-accept-length.write-upper-bound.4`, `.5`, `.11` and `.12` state a range,
+    /// and a field of that one range, whose canonical text is 8,193 code points, which no format a
+    /// caller makes reads, since none is made with a greater `max_length`, and a range's canonical
+    /// text is never longer than the text it is read from. A format of the crate's own, of the
+    /// text's own length, reads each here, and the format of the upper bound refuses its write for
+    /// `max_length`, with the text's count, and appends nothing.
+    #[test]
+    fn a_range_and_a_field_past_the_upper_bound_are_refused_by_the_write() {
+        let unbounded = AcceptFormat {
+            min_length: 0,
+            max_length: 8193,
+        };
+        let upper = AcceptFormat::builder().max_length(8192).build().unwrap();
+        let refused = Err(AcceptParserError::Length {
+            constraint: Constraint::MaxLength,
+            count: 8193,
+            bound: 8192,
+        });
+        for (text, weight) in [
+            (alloc::format!("a/b;c={}", "d".repeat(8187)), 1000),
+            (alloc::format!("a/b;c={};q=0.5", "d".repeat(8181)), 500),
+        ] {
+            assert_eq!(text.chars().count(), 8193);
+            let range = unbounded.read_media_range(&text).unwrap();
+            let accept = unbounded.read(&text).unwrap();
+            assert_eq!((range.weight(), accept.ranges().len()), (weight, 1));
+            let mut sink = String::from("<");
+            assert_eq!(upper.write_media_range(&mut sink, &range), refused);
+            assert_eq!(upper.write(&mut sink, &accept), refused);
+            assert!(!upper.is_writable_media_range(&range));
+            assert!(!upper.is_writable(&accept));
+            assert_eq!(sink, "<");
+            unbounded.write_media_range(&mut sink, &range).unwrap();
+            unbounded.write(&mut sink, &accept).unwrap();
+            assert_eq!(sink, alloc::format!("<{text}{text}"));
+        }
     }
 }

@@ -2,10 +2,13 @@
 //! a text, octets and a slice, each refusal with its reason and its index, the weight a field gives
 //! a media type, the canonical text and the write rule, the options and a caller's own error.
 
+mod random;
+
 use ltr8_http::{
     Accept, AcceptFormat, AcceptParserError, AcceptReason, Constraint, MediaRange, MediaType,
     MediaTypeFormat,
 };
+use random::Random;
 
 fn syntax(text: &str) -> (AcceptReason, usize) {
     match AcceptFormat::STANDARD.read(text) {
@@ -514,4 +517,121 @@ fn a_format_is_shared_between_threads() {
     });
     assert_eq!(answers, [true, true, true, false]);
     assert_eq!(format.max_length(), 100);
+}
+
+/// Pieces of a field, and pieces that break one.
+const RANGES: [&str; 10] = [
+    "a/b",
+    "*/*",
+    "text/*",
+    "Text/HTML",
+    "a/b;c=d",
+    "a/b;q=0.5",
+    "a/b ;Q=1",
+    "a/b;c=\"x, y\"",
+    "a/b;q=0.123;c",
+    "*/html",
+];
+const COMMAS: [&str; 6] = [",", ", ", " ,", ",,", "\t, ", ", ,"];
+const BREAKS: [&str; 9] = [";", "=", "\"", " ", "\u{1F600}", "\\", "q=2", ",", "/"];
+
+/// A field that is an `Accept` more often than not, and then broken at a place, a time in four.
+fn field(random: &mut Random) -> String {
+    let mut text = String::new();
+    for at in 0..random.below(5) {
+        if at > 0 {
+            text.push_str(random.one_of(&COMMAS));
+        }
+        text.push_str(random.one_of(&RANGES));
+    }
+    if random.below(4) == 0 {
+        let at = random.below(text.len() + 1);
+        if text.is_char_boundary(at) {
+            text.insert_str(at, random.one_of(&BREAKS));
+        }
+    }
+    text
+}
+
+/// Every read of a slice answers as its check, and every write of it, of the field it reads to and
+/// of the range it reads to, answers as the read of the text the write would append: a field
+/// written in its canonical text, longer than the field read where its commas are bare, is refused
+/// for a length it breaks with that text's count. The slice is cut from a larger text that holds a
+/// character beyond U+FFFF before it, so an index of the larger text's would differ. Each sink, a
+/// `String` and a `Vec<u8>` that hold text already, the second octets that are no UTF-8, keeps
+/// what it held, gains each text written alone and nothing of a refused write; and each check
+/// answers true exactly where its write succeeds.
+#[test]
+fn a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held() {
+    let b = AcceptFormat::builder;
+    let formats = [
+        AcceptFormat::STANDARD,
+        b().min_length(9).max_length(30).build().unwrap(),
+        b().max_length(12).build().unwrap(),
+        b().min_length(1).max_length(8192).build().unwrap(),
+    ];
+    let widest = b().max_length(8192).build().unwrap();
+    let mut random = Random(0x0041_4343_4550);
+    let before = "\u{1F600}z";
+    let (mut written, mut refused) = (0, 0);
+    for _ in 0..20_000 {
+        let text = field(&mut random);
+        let larger = format!("{before}{text}z");
+        let slice = &larger[before.len()..before.len() + text.len()];
+        let accept = widest.read(slice).ok();
+        let range = widest.read_media_range(slice).ok();
+        for format in formats {
+            let read = format.read(slice).map(|_| ());
+            let read_range = format.read_media_range(slice).map(|_| ());
+            assert_eq!(format.is_valid(slice), read.is_ok(), "{slice:?}");
+            assert_eq!(format.try_read(slice).is_some(), read.is_ok());
+            assert_eq!(format.is_valid_media_range(slice), read_range.is_ok());
+            assert_eq!(
+                format.try_read_media_range(slice).is_some(),
+                read_range.is_ok()
+            );
+            let mut sink = String::from("\u{1F600}<");
+            let mut octets = b"\xFF\xC3<".to_vec();
+            let mut appended = String::new();
+            assert_eq!(format.write_str(&mut sink, slice), read, "{slice:?}");
+            assert_eq!(format.write_str(&mut octets, slice), read);
+            assert_eq!(format.is_writable_str(slice), read.is_ok());
+            if read.is_ok() {
+                appended.push_str(slice);
+            }
+            if let Some(accept) = &accept {
+                let canonical = accept.to_string();
+                let answer = format.write(&mut sink, accept);
+                assert_eq!(format.write(&mut octets, accept), answer);
+                assert_eq!(answer, format.read(&canonical).map(|_| ()), "{canonical:?}");
+                assert_eq!(format.is_writable(accept), answer.is_ok());
+                if answer.is_ok() {
+                    appended.push_str(&canonical);
+                }
+                count(&mut written, &mut refused, answer.is_ok());
+            }
+            if let Some(range) = &range {
+                let canonical = range.to_string();
+                let answer = format.write_media_range(&mut sink, range);
+                assert_eq!(format.write_media_range(&mut octets, range), answer);
+                assert_eq!(answer, format.read_media_range(&canonical).map(|_| ()));
+                assert_eq!(format.is_writable_media_range(range), answer.is_ok());
+                if answer.is_ok() {
+                    appended.push_str(&canonical);
+                }
+                count(&mut written, &mut refused, answer.is_ok());
+            }
+            assert_eq!(sink, format!("\u{1F600}<{appended}"));
+            assert_eq!(octets, [b"\xFF\xC3<", appended.as_bytes()].concat());
+        }
+    }
+    assert!(written > 20_000 && refused > 5_000, "{written} {refused}");
+}
+
+fn count(written: &mut usize, refused: &mut usize, ok: bool) {
+    if ok {
+        *written += 1;
+    } else {
+        *refused += 1;
+    }
 }

@@ -664,8 +664,9 @@ This port is written from the hub's documents, its
 [`docs/differences.md`](https://github.com/ltr8-io/ltr8-http/blob/main/docs/differences.md), from
 its conformance suite,
 [`conformance/cases/`](https://github.com/ltr8-io/ltr8-http/tree/main/conformance/cases) and the
-contract in its README, and from the RFC Editor's text of RFC 9110 sections 5.6 and 8.3, RFC 6838
-sections 4.2 and 4.3, and RFC 6839. No other port is its reference.
+contract in its README, and from the RFC Editor's text of RFC 9110 sections 5.1, 5.5, 5.6, 8.3,
+12.4.2 and 12.5.1 with its verified erratum 7138, RFC 6838 sections 4.2 and 4.3, and RFC 6839. No
+other port is its reference.
 
 ## Requirements
 

@@ -324,3 +324,44 @@ fn a_caller_splits_a_list_and_reads_each_element() {
         .collect();
     assert_eq!(weights, [1000, 900]);
 }
+
+/// An index counts bytes from the start of what is given, after a character beyond U+FFFF and
+/// after octets that are no UTF-8 alike: the octets of each are counted, one at a time, as they
+/// stand. A value written into octets that hold what is no UTF-8 keeps them.
+#[test]
+fn an_index_counts_bytes_after_a_character_beyond_the_bmp_and_octets_that_are_no_utf8() {
+    let pair = "\u{1F600}".as_bytes();
+    for (before, width) in [
+        (pair, 4),
+        (b"\xFF\xFE".as_slice(), 2),
+        (b"\xF0\x9F".as_slice(), 2),
+    ] {
+        let elements: Vec<(usize, usize)> = field::list_elements(&[before, b", a ,b"].concat())
+            .map(|range| (range.start, range.end))
+            .collect();
+        assert_eq!(
+            elements,
+            [(0, width), (width + 2, width + 3), (width + 5, width + 6)]
+        );
+        assert_eq!(field::token_start(&[before, b"ab"].concat()), width);
+        assert_eq!(field::ows_start(&[before, b" \t"].concat()), width);
+        assert_eq!(field::token_end(&[b"ab", before].concat()), 2);
+        let quoted = [b"\"a\\\"", before, b"\""].concat();
+        let refused = field::read_quoted_string(&quoted);
+        assert_eq!(
+            refused.map(|_| ()).map_err(reason_of),
+            Err((FieldReason::QuotedCharacter, 4))
+        );
+        let value = [b"a\t", before].concat();
+        let refused = field::read_field_value(&value);
+        assert_eq!(
+            refused.map(|_| ()).map_err(reason_of),
+            Err((FieldReason::BeyondAscii, 2))
+        );
+    }
+    let mut octets = b"\xFF\xC3".to_vec();
+    field::write_token_or_quoted_string(&mut octets, "a b").unwrap();
+    assert_eq!(octets, b"\xFF\xC3\"a b\"");
+    assert!(field::write_token_or_quoted_string(&mut octets, "a\u{1F600}").is_err());
+    assert_eq!(octets, b"\xFF\xC3\"a b\"");
+}

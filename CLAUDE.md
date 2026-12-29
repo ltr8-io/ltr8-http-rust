@@ -266,8 +266,13 @@ Each is easy to break silently; the test that holds it is named.
   `Copy`, `Eq` and `Hash` (`every_public_type_but_the_values_is_copy_eq_and_hash`), and the
   media type, `Accept` and `MediaRange` are `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
   (`a_media_type_is_a_value_of_a_type_of_its_own`).
-- **A media type is made by a read alone, and a format by its builder alone**: their fields are
-  private and a media type has no default, which `compile_fail` doctests on the two types hold.
+- **A value is made by a read alone, and a format by its builder alone**: the fields of
+  `MediaType`, `Accept`, `MediaRange` and the two formats are private, and no value has a default,
+  which `compile_fail` doctests on the five types hold. The suite states six values whose
+  canonical text is 8,193 code points, which no format a caller makes reads: unit tests read them
+  by a format of the crate's own, of that length, and hold their writes refused for `max_length`
+  (`a_media_type_past_the_upper_bound_is_refused_by_the_write` in `src/format.rs`,
+  `a_range_and_a_field_past_the_upper_bound_are_refused_by_the_write` in `src/accept.rs`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), a refusal has no `source`
   (`a_refusal_is_one_error_with_no_source`), and a read gives the library's one error and does not
@@ -301,7 +306,9 @@ Each is easy to break silently; the test that holds it is named.
 - **The field grammar reads ASCII alone, and counts bytes**: a `tchar` and a field's whitespace are
   the RFC's sets and no host class's (`a_tchar_and_the_whitespace_of_a_field_are_ascii_alone`), a
   run's end and start count bytes past a character beyond ASCII
-  (`the_ends_of_a_run_count_bytes`), each refusal of a quoted string and a field value is its first
+  (`the_ends_of_a_run_count_bytes`), after octets that are no UTF-8 as after a character beyond
+  U+FFFF (`an_index_counts_bytes_after_a_character_beyond_the_bmp_and_octets_that_are_no_utf8`),
+  each refusal of a quoted string and a field value is its first
   fault from the left (`a_quoted_string_is_refused_for_its_first_fault`,
   `a_field_value_is_the_text_itself_or_refused_for_its_first_fault`), a quoted string borrows where
   it holds no `quoted-pair`, a value written quoted reads back to it, and a refused write appends
@@ -320,8 +327,12 @@ Each is easy to break silently; the test that holds it is named.
 - **An `Accept` is written in its canonical text, which may be longer than the text read**, and a
   write is held to that length (`a_field_is_written_in_its_canonical_text`,
   `a_write_is_held_to_the_length_and_a_refused_one_writes_nothing`, and `written` in
-  `tests/hub/accepts.rs`). Its list of ranges is made once, at its size, at the first range read,
-  and its checks allocate nothing
+  `tests/hub/accepts.rs`). Every read of a slice answers as its check, and every write of it, of
+  the field and of the range it reads to, as the read of the text the write would append, into a
+  sink that keeps what it held
+  (`a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held` in `tests/accept.rs`).
+  Its list of ranges is made once, at its size, at the first range read, and its checks allocate
+  nothing
   (`a_read_of_accept_makes_its_list_once_and_its_checks_allocate_nothing`,
   `the_field_grammar_allocates_only_an_unescaped_quoted_string`).
 - **The refusals of `Accept` and of the field grammar hold nothing of the text**, each message and

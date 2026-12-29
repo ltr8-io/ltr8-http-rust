@@ -284,7 +284,10 @@ Each is easy to break silently; the test that holds it is named.
   `is_valid` of a text with no parameter none** (`tests/allocations.rs`, a counting allocator,
   whose test of the bytes holds the README's figure of memory, and the ceiling of 56 KB for a text
   of 8,192 code points that is of 32,768 octets,
-  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
+  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`). A check, `read_str` and a refused
+  read of a text with room for a parameter after its subtype, a `;` and four octets, make the two
+  lists and no error, and of any other text nothing; a check of a value allocates nothing
+  (`a_check_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`).
 - **Every read of a format agrees**: `read`, `read_str`, `read_value`, the three quiet forms and
   `is_valid`, of a `str`, a `String`, octets and a slice of a larger text, and the value function
   is called once and never for a refusal (`every_read_of_a_text_octets_and_a_slice_answers_alike`,

@@ -12,6 +12,10 @@ pub const COUNTS: Counts = Counts {
     run: 18040,
     left_out: &[
         (
+            "declined: the value's own writer, which no option bounds, of a spelling out of the format's bounds",
+            1,
+        ),
+        (
             "declined: the value's own writer, which no option bounds, of a value case",
             52,
         ),
@@ -110,6 +114,10 @@ pub const COUNTS: Counts = Counts {
             10736,
         ),
         (
+            "accept: declined by to_string: the value's own writer, which no option bounds, of a spelling out of the format's bounds",
+            1,
+        ),
+        (
             "accept: declined by to_string: the value's own writer, which no option bounds, of a value case",
             12,
         ),
@@ -204,10 +212,10 @@ pub const COUNTS: Counts = Counts {
         ("accept: read_str(octets)", 12694),
         ("accept: read_str(str)", 12694),
         ("accept: rebuilt from its accessors", 6439),
-        ("accept: to_string(String with room)", 1672),
-        ("accept: to_string(String)", 1672),
-        ("accept: to_string(Vec<u8> with room)", 1672),
-        ("accept: to_string(Vec<u8>)", 1672),
+        ("accept: to_string(String with room)", 1671),
+        ("accept: to_string(String)", 1671),
+        ("accept: to_string(Vec<u8> with room)", 1671),
+        ("accept: to_string(Vec<u8>)", 1671),
         (
             "accept: try_read(a range of a str in its own characters)",
             12691,

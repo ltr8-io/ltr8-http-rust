@@ -843,7 +843,6 @@ fn media_type() -> Box<dyn Asks> {
     );
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min_length",
         "max_length",
         "allow_parameters",
@@ -1034,6 +1033,7 @@ fn token_or_quoted_string() -> Box<dyn Asks> {
         asks!(write | f, v, s | field::write_token_or_quoted_string(s, v));
     f.writes
         .push(asks!(check write, value => |f, v| field::is_writable_token_or_quoted_string(v)));
+    f.writer_syntax = vec!["QUOTED_CHARACTER"];
     f.refusals = refusals("FieldSyntaxError", &FIELD_ERROR);
     f.reaches = vec!["FieldReason", "Sink"];
     Box::new(f)
@@ -1134,7 +1134,7 @@ fn media_range() -> Box<dyn Asks> {
         .push(asks!(check write, value => |f, v| f.is_writable_media_range(v)));
     f.writes.push(asks!(shown => |v| v.to_string()));
     f.refusals = refusals("AcceptParserError", &ACCEPT_ERROR);
-    f.unasked = made_members(&["builder", "STANDARD", "min_length", "max_length"]);
+    f.unasked = made_members(&["builder", "min_length", "max_length"]);
     let mut reaches = ACCEPT_REACHES.to_vec();
     reaches.push("MediaRange");
     f.reaches = reaches;
@@ -1161,7 +1161,7 @@ fn accept() -> Box<dyn Asks> {
     let text: WriteText<AcceptFormat> = asks!(text | f, t, s | f.write_str(s, t));
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals("AcceptParserError", &ACCEPT_ERROR);
-    f.unasked = made_members(&["builder", "STANDARD", "min_length", "max_length"]);
+    f.unasked = made_members(&["builder", "min_length", "max_length"]);
     let mut reaches = ACCEPT_REACHES.to_vec();
     reaches.extend(["Accept", "MediaRange"]);
     f.reaches = reaches;
@@ -1180,7 +1180,7 @@ fn accept_text() -> Box<dyn Asks> {
     f.reads
         .push(asks!(read_str, accept_text_fields => |f, t| Accept::from_str(t)).standard_only());
     f.refusals = refusals("AcceptParserError", &ACCEPT_ERROR);
-    f.unasked = made_members(&["builder", "STANDARD", "min_length", "max_length"]);
+    f.unasked = made_members(&["builder", "min_length", "max_length"]);
     let mut reaches = ACCEPT_REACHES.to_vec();
     reaches.extend(["Accept", "MediaRange"]);
     f.reaches = reaches;

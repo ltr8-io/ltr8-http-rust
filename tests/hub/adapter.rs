@@ -1194,6 +1194,7 @@ fn accept_text() -> Box<dyn Asks> {
     let mut reaches = ACCEPT_REACHES.to_vec();
     reaches.extend(["Accept", "MediaRange"]);
     f.reaches = reaches;
+    f.around = RANGED.to_vec();
     Box::new(f)
 }
 

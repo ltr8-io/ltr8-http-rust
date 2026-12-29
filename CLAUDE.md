@@ -177,17 +177,18 @@ Each is easy to break silently; the test that holds it is named.
   which `tests/hub/adapter.rs` states and `tests/hub/counts.rs` counts exactly: every read of a
   text, its octets and a range of each, every quiet read and check, every write into a `String` and
   a `Vec<u8>`, and the read back of what is written: of `media-type` by value, by parts and by text,
-  of `media-range` by value, of `accept` and `accept-text` by value and by text, of
+  of `media-range` by value, of `accept` by value and by text, of `accept-text` by text, of
   `token-or-quoted-string` and `accept-weight` by value. The parts of a media type are those of its
   canonical text, so a write by the parts of a text as a read hands it is held by
   `a_text_is_written_by_its_parts_where_a_read_hands_them`. An index the library answers, of the
   four runs and of `list-elements`, is a byte of the slice it is given, which the adapter counts
-  again in code points; a range's is held as the whole text's. A wrong answer of each entry point, a
-  figure of a refusal, a write, a question left unasked and each plant of the hub's tool are found
-  (`tests/reader/hub_tests.rs`), and so is each hold of the reader turned off
-  (`each_hold_turned_off_lets_a_plant_pass`). The public functions of each value type are stated in
-  the adapter, asked or unasked, and held to the source both ways; the three left unasked,
-  `MediaType::parameter`, `MediaRange::parameter` and `MediaRange::matches`, are held by
+  again in code points; a range's is held as the whole text's. A read of a range is asked within the
+  surroundings the hub's README names, and `accept-text` by every read of `accept` within the same.
+  A wrong answer of each entry point, a figure of a refusal, a write, a question left unasked and
+  each plant of the hub's tool are found (`tests/reader/hub_tests.rs`), and so is each hold of the
+  reader turned off (`each_hold_turned_off_lets_a_plant_pass`). The public functions of each value
+  type are stated in the adapter, asked or unasked, and held to the source both ways; the three left
+  unasked, `MediaType::parameter`, `MediaRange::parameter` and `MediaRange::matches`, are held by
   `tests/value.rs` and `tests/accept.rs`. The refusal of `write_token_or_quoted_string` is the
   `FieldSyntaxError` the reads give, and the adapter states its `QUOTED_CHARACTER` as a writer's
   reason given with a syntax refusal (`writer_syntax`).

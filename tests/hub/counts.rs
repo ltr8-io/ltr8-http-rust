@@ -35,15 +35,27 @@ pub const COUNTS: Counts = Counts {
             "accept-text: from_str(a range of a str in its own characters)",
             41,
         ),
+        (
+            "accept-text: from_str(a range of a str within the hub's surroundings 1)",
+            41,
+        ),
         ("accept-text: from_str(a range of a str)", 41),
         ("accept-text: from_str(str)", 41),
         (
             "accept-text: is_valid(a range of a str in its own characters)",
             82,
         ),
+        (
+            "accept-text: is_valid(a range of a str within the hub's surroundings 1)",
+            82,
+        ),
         ("accept-text: is_valid(a range of a str)", 82),
         (
             "accept-text: is_valid(a range of octets in its own characters)",
+            82,
+        ),
+        (
+            "accept-text: is_valid(a range of octets within the hub's surroundings 1)",
             82,
         ),
         ("accept-text: is_valid(a range of octets)", 82),
@@ -56,9 +68,17 @@ pub const COUNTS: Counts = Counts {
             "accept-text: read(a range of a str in its own characters)",
             82,
         ),
+        (
+            "accept-text: read(a range of a str within the hub's surroundings 1)",
+            82,
+        ),
         ("accept-text: read(a range of a str)", 82),
         (
             "accept-text: read(a range of octets in its own characters)",
+            82,
+        ),
+        (
+            "accept-text: read(a range of octets within the hub's surroundings 1)",
             82,
         ),
         ("accept-text: read(a range of octets)", 82),
@@ -68,9 +88,17 @@ pub const COUNTS: Counts = Counts {
             "accept-text: read_str(a range of a str in its own characters)",
             82,
         ),
+        (
+            "accept-text: read_str(a range of a str within the hub's surroundings 1)",
+            82,
+        ),
         ("accept-text: read_str(a range of a str)", 82),
         (
             "accept-text: read_str(a range of octets in its own characters)",
+            82,
+        ),
+        (
+            "accept-text: read_str(a range of octets within the hub's surroundings 1)",
             82,
         ),
         ("accept-text: read_str(a range of octets)", 82),
@@ -81,9 +109,17 @@ pub const COUNTS: Counts = Counts {
             "accept-text: try_read(a range of a str in its own characters)",
             82,
         ),
+        (
+            "accept-text: try_read(a range of a str within the hub's surroundings 1)",
+            82,
+        ),
         ("accept-text: try_read(a range of a str)", 82),
         (
             "accept-text: try_read(a range of octets in its own characters)",
+            82,
+        ),
+        (
+            "accept-text: try_read(a range of octets within the hub's surroundings 1)",
             82,
         ),
         ("accept-text: try_read(a range of octets)", 82),
@@ -93,9 +129,17 @@ pub const COUNTS: Counts = Counts {
             "accept-text: try_read_str(a range of a str in its own characters)",
             82,
         ),
+        (
+            "accept-text: try_read_str(a range of a str within the hub's surroundings 1)",
+            82,
+        ),
         ("accept-text: try_read_str(a range of a str)", 82),
         (
             "accept-text: try_read_str(a range of octets in its own characters)",
+            82,
+        ),
+        (
+            "accept-text: try_read_str(a range of octets within the hub's surroundings 1)",
             82,
         ),
         ("accept-text: try_read_str(a range of octets)", 82),

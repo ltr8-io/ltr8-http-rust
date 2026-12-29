@@ -224,3 +224,57 @@ fn a_write_allocates_only_what_the_sink_grows_by() {
     let ((), count) = counted(|| standard.write(&mut empty, &media_type).unwrap());
     assert_eq!(count, (1, 0, 31));
 }
+
+/// A check makes no error. Of a text with no room for a parameter after its subtype, a `;` and four
+/// octets, it allocates nothing, and of one with room it allocates the two lists of where the
+/// parameters stand and in what order, each once and given back, which the halving check of a
+/// repeated parameter needs, whether the answer is true or false. A check of a value allocates
+/// nothing.
+#[test]
+fn a_check_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter() {
+    let standard = MediaTypeFormat::STANDARD;
+    let media_type = standard.read("a/b;c=d;e=f").unwrap();
+    let narrow = MediaTypeFormat::builder().max_length(5).build().unwrap();
+    let mut sink = String::with_capacity(8);
+    for (text, valid) in [
+        ("a/b", true),
+        ("a/b c", false),
+        ("a/\u{1F600}", false),
+        ("a/b;c", false),
+    ] {
+        let ((), count) = counted(|| {
+            assert_eq!(standard.is_valid(text), valid);
+            assert_eq!(standard.is_writable_str(text), valid);
+            assert_eq!(standard.is_writable_parts(text, 1, 3), valid);
+            assert_eq!(standard.write_str(&mut sink, text).is_ok(), valid);
+        });
+        assert_eq!((count.0, count.1), (0, 0), "{text:?}");
+    }
+    for (text, valid) in [
+        ("a/b;c=d;e=f", true),
+        ("a/b;c=d;C=f", false),
+        ("a/b;c=d;e", false),
+    ] {
+        let checks: [&dyn Fn() -> bool; 4] = [
+            &|| standard.is_valid(text),
+            &|| standard.is_writable_str(text),
+            &|| standard.is_writable_parts(text, 1, 3),
+            &|| standard.read_str(text).is_ok(),
+        ];
+        for check in checks {
+            let (answer, count) = counted(check);
+            assert_eq!(answer, valid, "{text:?}");
+            assert_eq!((count.0, count.1), (2, 0), "{text:?}");
+        }
+        if !valid {
+            let (answer, count) = counted(|| standard.try_read(text));
+            assert!(answer.is_none());
+            assert_eq!((count.0, count.1), (2, 0), "{text:?}");
+        }
+    }
+    let ((), count) = counted(|| {
+        assert!(standard.is_writable(&media_type));
+        assert!(!narrow.is_writable(&media_type));
+    });
+    assert_eq!(count, (0, 0, 0));
+}

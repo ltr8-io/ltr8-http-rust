@@ -42,6 +42,26 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// Two formats are equal where their options are, as the accessors answer them, a list being the
 /// same names in the same order.
 ///
+/// # What a judgement of a text allocates
+///
+/// A judgement of a text makes two lists while it reads the parameters, of where each stands and of
+/// their order, so that a repeated name is found by halving, and gives them back: two allocations,
+/// of 12 bytes for each of k places, where k is the fewer of the `;` after the subtype's end and a
+/// quarter of the octets after it. It makes them exactly where the length is admitted, a `/` is
+/// found, the type and the subtype are names, and after the subtype's end there are a `;` and at
+/// least four octets, whether a parameter stands there or not and whether the text is refused or
+/// not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`, `a/b;c` and `a b;c=d` do not. Of
+/// any other text it allocates nothing. A text makes lists of at most 6,996 bytes at a
+/// `max_length` of 1,024, and 56,148 at 8,192.
+///
+/// The calls that judge a text are [`is_valid`](Self::is_valid), [`read_str`](Self::read_str),
+/// [`try_read_str`](Self::try_read_str), [`read_value`](Self::read_value),
+/// [`try_read_value`](Self::try_read_value), [`try_read`](Self::try_read), [`read`](Self::read),
+/// [`write_str`](Self::write_str), [`write_parts`](Self::write_parts),
+/// [`is_writable_str`](Self::is_writable_str) and [`is_writable_parts`](Self::is_writable_parts).
+/// A read that answers a media type makes its two allocations beside them. A write of a value and a
+/// check of one allocate nothing, but what the sink grows by.
+///
 /// ```
 /// use ltr8_http::{Constraint, MediaTypeFormat, MediaTypeParserError};
 ///
@@ -167,8 +187,11 @@ impl<'a> MediaTypeFormat<'a> {
     /// # Errors
     ///
     /// The text is of a length that the options refuse, or it is no media type, or it is one that
-    /// the options refuse. The length is judged first, then the text in the order of
-    /// [`Reason`], then the options on the media type.
+    /// the options refuse. The length is judged first, then the text in the order of [`Reason`],
+    /// then the options on the media type. A refusal for the length counts the whole text for its
+    /// `count`, where the quiet forms and the checks count no further than one code point past the
+    /// bound. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     pub fn read<T: AsRef<[u8]> + ?Sized>(
         &self,
         text: &T,
@@ -181,7 +204,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// The media type that [`read`](Self::read) answers, or `None` where it refuses. It makes no
-    /// error.
+    /// error. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<MediaType> {
         let text = text.as_ref();
@@ -191,7 +215,8 @@ impl<'a> MediaTypeFormat<'a> {
 
     /// Reads the text and answers it as it was given, borrowed: a text that [`read`](Self::read)
     /// reads, judged by every option as `read` judges it, and refused where `read` refuses it, with
-    /// the same error. No media type is made.
+    /// the same error. No media type is made. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -207,7 +232,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// The text that [`read_str`](Self::read_str) answers, or `None` where it refuses. It makes no
-    /// error.
+    /// error. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
         let text = text.as_ref();
@@ -220,7 +246,8 @@ impl<'a> MediaTypeFormat<'a> {
     /// bytes from its start. The type is the text before the `/`, the subtype the text after it and
     /// before the subtype's end, and the parameters the text from there. The function is called
     /// once, only after the text and the options are judged, and never for a text refused; what it
-    /// answers is the read's answer.
+    /// answers is the read's answer. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// ```
     /// use ltr8_http::MediaTypeFormat;
@@ -248,7 +275,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It makes no
-    /// error, and calls the function only for a text it reads.
+    /// error, and calls the function only for a text it reads. It allocates as [What a judgement of
+    /// a text allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     pub fn try_read_value<'t, V, T, F>(&self, text: &'t T, value: F) -> Option<V>
     where
         T: AsRef<[u8]> + ?Sized,
@@ -259,8 +287,9 @@ impl<'a> MediaTypeFormat<'a> {
         Some(value(judged_str(text), scanned.slash, scanned.subtype_end))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no media type and no error, and
-    /// allocates nothing for a text with no `;`.
+    /// Whether [`read`](Self::read) reads the text. It makes no media type and no error. It
+    /// allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref()).is_ok()
@@ -287,7 +316,8 @@ impl<'a> MediaTypeFormat<'a> {
 
     /// Appends a text whose parts stand where [`read_value`](Self::read_value) hands them, as it
     /// is, where the format reads it: so that a value a caller made of the parts it was handed goes
-    /// both ways.
+    /// both ways. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -323,7 +353,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a text read
-    /// and written goes both ways unchanged under every option.
+    /// and written goes both ways unchanged under every option. It allocates as [What a judgement
+    /// of a text allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -344,8 +375,9 @@ impl<'a> MediaTypeFormat<'a> {
         self.writable(media_type).is_ok()
     }
 
-    /// Whether [`write_parts`](Self::write_parts) writes the text with these parts: `false`, and
-    /// no panic, for parts that are no parts of it.
+    /// Whether [`write_parts`](Self::write_parts) writes the text with these parts: `false`, and no
+    /// panic, for parts that are no parts of it. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn is_writable_parts(&self, text: &str, slash: usize, subtype_end: usize) -> bool {
         let octets = text.as_bytes();
@@ -355,7 +387,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// Whether [`write_str`](Self::write_str) writes the text, which is where
-    /// [`is_valid`](Self::is_valid) is true.
+    /// [`is_valid`](Self::is_valid) is true. It allocates as [What a judgement of a text
+    /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn is_writable_str(&self, text: &str) -> bool {
         self.is_valid(text)

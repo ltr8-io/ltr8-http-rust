@@ -280,14 +280,24 @@ Each is easy to break silently; the test that holds it is named.
 - **The library has one dependency, `ltr8-unicode-units`, of the family and with none of its own**
   (`the_library_has_one_dependency_and_it_is_of_the_family`), and needs no standard library: CI
   builds for `thumbv7m-none-eabi`.
-- **A read makes two lists and a value in four allocations, none grown, a text with no `;` two, and
-  `is_valid` of a text with no parameter none** (`tests/allocations.rs`, a counting allocator,
-  whose test of the bytes holds the README's figure of memory, and the ceiling of 56 KB for a text
-  of 8,192 code points that is of 32,768 octets,
-  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`). A check, `read_str` and a refused
-  read of a text with room for a parameter after its subtype, a `;` and four octets, make the two
-  lists and no error, and of any other text nothing; a check of a value allocates nothing
-  (`a_check_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`).
+- **A judgement of a text makes two lists, given back, and nothing else, where the text has room
+  for a parameter; a read that answers a value makes its two allocations beside them; nothing else
+  allocates.** The two lists, of where the parameters stand and of their order, so that a repeated
+  name is found by halving, are 12 bytes for each of k places, k the fewer of the `;` after the
+  subtype's end and a quarter of the octets after it. They are made exactly where the length is
+  admitted, a `/` is found, the type and the subtype are names, and after the subtype's end there
+  are a `;` and at least four octets, whether a parameter stands there or not and whether the text
+  is refused or not: `a/b;;;;` and `a/b;  ;` make them. The calls are `is_valid`, `read_str`,
+  `try_read_str`, `read_value`, `try_read_value`, `try_read`, `read`, `write_str`, `write_parts`,
+  `is_writable_str` and `is_writable_parts`. A write of a value and a check of one allocate
+  nothing, but what the sink grows by. A text makes lists of at most 6,996 bytes at a `max_length`
+  of 1,024 and 56,148 at 8,192. This is the library's exception to "a check allocates nothing",
+  by the manager: no check with none, which would compare each name with every other or hold 4 KB
+  on the stack at every call. The README's What a judgement of a text allocates and the rustdoc of
+  `MediaTypeFormat` state it (`tests/allocations.rs`, a counting allocator:
+  `a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`,
+  `a_read_allocates_once_for_each_thing_it_keeps_and_never_grows_one`, and the ceiling of 56 KB,
+  `a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 - **Every read of a format agrees**: `read`, `read_str`, `read_value`, the three quiet forms and
   `is_valid`, of a `str`, a `String`, octets and a slice of a larger text, and the value function
   is called once and never for a refusal (`every_read_of_a_text_octets_and_a_slice_answers_alike`,
@@ -303,7 +313,8 @@ Each is easy to break silently; the test that holds it is named.
   slice answers as the read of that slice, its index from the slice's start, into a sink that keeps
   what it held, and each check answers as its write
   (`a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held`). A write
-  allocates only what its sink grows by, and a check of a write nothing
+  of a value allocates only what its sink grows by, and a check of one nothing; a write and a check
+  of a text allocate as a judgement of one does, above
   (`a_write_allocates_only_what_the_sink_grows_by`,
   `the_text_as_given_a_refusal_and_a_check_allocate_nothing`).
 - **The field grammar reads ASCII alone, and counts bytes**: a `tchar` and a field's whitespace are

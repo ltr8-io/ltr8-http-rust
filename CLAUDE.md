@@ -260,6 +260,8 @@ Each is easy to break silently; the test that holds it is named.
   `Copy`, `Eq` and `Hash` (`every_public_type_but_the_media_type_is_copy_eq_and_hash`), and the
   media type is `Clone`, `Eq`, `Hash`, `Display` and `FromStr`
   (`a_media_type_is_a_value_of_a_type_of_its_own`).
+- **A media type is made by a read alone, and a format by its builder alone**: their fields are
+  private and a media type has no default, which `compile_fail` doctests on the two types hold.
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), a refusal has no `source`
   (`a_refusal_is_one_error_with_no_source`), and a read gives the library's one error and does not
@@ -283,7 +285,10 @@ Each is easy to break silently; the test that holds it is named.
   `tests/hub`, which writes every accepted case into a `String` and a `Vec<u8>`). `read_str` and
   `write_str`, and `read_value` and `write_parts`, go both ways under every option
   (`the_text_as_given_is_written_where_it_is_read`,
-  `a_text_is_written_by_its_parts_where_a_read_hands_them`, and `accepted_asks`). A write
+  `a_text_is_written_by_its_parts_where_a_read_hands_them`, and `accepted_asks`). A write of a
+  slice answers as the read of that slice, its index from the slice's start, into a sink that keeps
+  what it held, and each check answers as its write
+  (`a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held`). A write
   allocates only what its sink grows by, and a check of a write nothing
   (`a_write_allocates_only_what_the_sink_grows_by`,
   `the_text_as_given_a_refusal_and_a_check_allocate_nothing`).

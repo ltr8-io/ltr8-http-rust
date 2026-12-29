@@ -439,6 +439,16 @@ lists of a text of 4,679 `;` and 3,510 characters of four octets reach 56 KB, wh
 at the first of those characters. A test counts every allocation, and holds that ceiling
 (`a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
 
+## Origin
+
+This port is written from the hub's documents, its
+[`docs/surface.md`](https://github.com/ltr8-io/ltr8-http/blob/main/docs/surface.md) and
+[`docs/differences.md`](https://github.com/ltr8-io/ltr8-http/blob/main/docs/differences.md), from
+its conformance suite,
+[`conformance/cases/`](https://github.com/ltr8-io/ltr8-http/tree/main/conformance/cases) and the
+contract in its README, and from the RFC Editor's text of RFC 9110 sections 5.6 and 8.3, RFC 6838
+sections 4.2 and 4.3, and RFC 6839. No other port is its reference.
+
 ## Requirements
 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`, and so does its one

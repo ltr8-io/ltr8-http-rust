@@ -45,6 +45,17 @@ use crate::sink::sealed::Append;
 /// assert_eq!(media_type.to_string(), "text/html;charset=utf-8;q=\"a\\\"b\"");
 /// # Ok::<(), ltr8_http::MediaTypeParserError>(())
 /// ```
+///
+/// A media type is made by a read alone, so a write is never handed one that no read gives. Its
+/// fields are private, and it has no default:
+///
+/// ```compile_fail,E0451
+/// let _ = ltr8_http::MediaType { text: "a/b".into(), ends: [1, 2].into() };
+/// ```
+///
+/// ```compile_fail,E0599
+/// let _ = ltr8_http::MediaType::default();
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MediaType {
     /// The type, the subtype, and each parameter's name and value, one after the other.

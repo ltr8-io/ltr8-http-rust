@@ -60,6 +60,19 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 ///     Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. }),
 /// ));
 /// ```
+///
+/// A format is made by its builder alone, which refuses options that admit nothing, so its fields
+/// are private:
+///
+/// ```compile_fail,E0451
+/// let _ = ltr8_http::MediaTypeFormat {
+///     min_length: 9,
+///     max_length: 1,
+///     allow_parameters: true,
+///     types: None,
+///     suffixes: None,
+/// };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MediaTypeFormat<'a> {
     min_length: u64,

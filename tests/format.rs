@@ -364,6 +364,24 @@ fn a_text_is_written_by_its_parts_where_a_read_hands_them() {
     assert!(caught.is_err(), "a subtype that ends at a comma");
     assert!(!MediaTypeFormat::STANDARD.is_writable_parts("a/b,c", 1, 3));
     assert_eq!(sink, "Text/HTML; a=b");
+    // Every text a read reads, with the whitespace about its `;`, its quoting and its case, is
+    // written by the parts the read hands as it is given, byte for byte.
+    let widest = MediaTypeFormat::builder().max_length(8192).build().unwrap();
+    let mut random = Random(0x0050_4152_5453);
+    let mut written = 0;
+    for _ in 0..30_000 {
+        let text = text(&mut random, 8);
+        let Ok((given, slash, end)) = widest.read_value(&text, |t, s, e| (t, s, e)) else {
+            continue;
+        };
+        let mut appended = String::from("before");
+        widest
+            .write_parts(&mut appended, given, slash, end)
+            .unwrap();
+        assert_eq!(appended, format!("before{given}"), "{given:?}");
+        written += 1;
+    }
+    assert!(written > 5_000, "{written} texts read");
 }
 
 /// What a format reads it writes, to a text its read gives back as an equal media type, but where

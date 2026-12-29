@@ -720,12 +720,13 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi
 ./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
 The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make a
 text of 1 GiB of zero bytes, which is never touched. The suite is read from the hub at the commit
-the script pins.
+the script pins, by the reader of case format version 3 that the Rust ports share
+(`tests/reader/`), which needs git, and Python 3.13 or later for the hub's tool: `python3`, or the
+one `LTR8_HUB_TOOLS_PYTHON` names.
 
 ## Issues and contributions
 

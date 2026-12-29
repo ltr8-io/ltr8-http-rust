@@ -51,7 +51,6 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
 ./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
@@ -63,13 +62,25 @@ touches.
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped. `LTR8_HUB_HTTP`
 names another checkout of the hub, so that the port is tested on a change to the suite before the
-pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it three times, and
-fails unless the reader fails and names each one: the hub's four (`conformance/tools/ltr8cases.py
-plant`), one wrong answer of each member the reader compares (`scripts/plant-answers.py`: the type,
-a suffix, a parameter's name, the first, a middle and the last parameter, a written text, a reason,
-a reason with no index, an index of text and of octets and one past the end, a constraint, an
-option, a name's verdict and one of octets), and a fault of layout in two files. The reader's own
-tests are in `tests/hub/main.rs`.
+pin moves; a checkout at another commit than the pin, or changed from its commit, is a fault and
+skips nothing.
+
+The suite's reader is `tests/reader/`, the reader of case format version 3 that every Rust port
+shares: its files are the same bytes in each, name no library, and are copied, never edited here
+alone. `tests/hub/adapter.rs` is this port's adapter, the one file of the reader that names the
+library, and `tests/hub/counts.rs` the figures of a run at the pin, which the run holds exactly;
+`LTR8_WRITE_COUNTS=<file> cargo test --test hub` writes them after a change. The test `hub` has a
+runner of its own, which runs every test or none: a filter, `--skip`, `--exact` and `--ignored` fail
+the run. So `cargo test <filter>` fails, at the target `hub`, whatever the filter matches elsewhere;
+a filter is given to one target, as `cargo test --lib <filter>` or `cargo test --test <name>
+<filter>`, and `--shuffle` is taken. Its tests plant wrong answers in the port's answers, in the
+README and, through the hub's own tool (`conformance/tools/ltr8cases.py plant`), in a copy of the
+suite, and fail unless the reader fails; and each hold of the reader, turned off by its name, is
+proved by a plant that passes only then (`each_hold_turned_off_lets_a_plant_pass`). The hub's tool
+runs on the Python that `LTR8_HUB_TOOLS_PYTHON` names, or `python3`, which must be 3.13 or later; an
+older one fails the tests that ask it. A copy is made under the temporary directory, which `TMPDIR`
+names. The tests build at `opt-level = 1`, by `[profile.test]` in `Cargo.toml`, which changes no
+build that a dependent of the crate makes; the test `hub` takes about 75 seconds on two threads.
 
 **Time and memory are measured, and no test holds a clock.** `cargo build --release --example
 measure`, then `measure <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v` (Linux). The
@@ -153,21 +164,34 @@ major version is the project's, released in every port together; a patch is this
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 385 of `lone_surrogates`**, which the
-  port declares it lacks: no `str` of Rust's holds a lone surrogate. The 471 of `octets` run too,
-  since a read takes bytes that are no UTF-8, and the 164 of `QUOTED_CHARACTER` but the 20 that are
-  of `lone_surrogates` too, since the writer refuses a value no quoted string holds (`tests/hub`).
-  The counts are asserted by family, 38, by format, 18, and in all, 17,923, and so is the hub
-  README's table of capabilities, so a change of the pin changes them. The 6 cases that state an
-  option a `u64` cannot hold run as refusals of the options (`the_port_answers_every_case`). Each of
-  the formats of the field grammar and of `Accept` is asked by every entry point, of a `str`, an
-  owned text and a slice of a larger one, and every read of a case agrees (`tests/hub/fields.rs`,
-  `tests/hub/accepts.rs`). A case of an option that the reader does not know fails
-  (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is found
-  (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its text is a
-  fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not
-  fetched fails (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
-  (`a_suite_of_another_version_is_refused_by_name`).
+- **Every case of the hub's suite runs, but the 385 of `lone_surrogates`**, which the port declares
+  it lacks: no `str` of Rust's holds a lone surrogate, and no octets do. The 471 of `octets` run,
+  since a read takes bytes that are no UTF-8, and so do the 164 of `QUOTED_CHARACTER` but the 20
+  that are of `lone_surrogates` too, since the writer refuses a value no quoted string holds. The
+  cases run and skipped, and every question asked, are held exactly to `tests/hub/counts.rs`, and
+  the README's table of capabilities to the cases each marks. The run asks the port nothing of 13
+  cases, each by a stated cause, and lists both causes under `NOT HELD` (`the_suite_passes`): the 6
+  that state an option below 0, which no `u64` holds, so no program can give it; and the 7 whose
+  `value` has a canonical text longer than 8,192 code points, which no read makes, and a value of
+  this library is made only by a read. Each case is asked of every entry point its shape requires,
+  which `tests/hub/adapter.rs` states and `tests/hub/counts.rs` counts exactly: every read of a
+  text, its octets and a range of each, every quiet read and check, every write into a `String` and
+  a `Vec<u8>`, and the read back of what is written: of `media-type` by value, by parts and by text,
+  of `media-range` by value, of `accept` by value and by text, of `accept-text` by text, of
+  `token-or-quoted-string` and `accept-weight` by value. The parts of a media type are those of its
+  canonical text, so a write by the parts of a text as a read hands it is held by
+  `a_text_is_written_by_its_parts_where_a_read_hands_them`. An index the library answers, of the
+  four runs and of `list-elements`, is a byte of the slice it is given, which the adapter counts
+  again in code points; a range's is held as the whole text's. A read of a range is asked within the
+  surroundings the hub's README names, and `accept-text` by every read of `accept` within the same.
+  A wrong answer of each entry point, a figure of a refusal, a write, a question left unasked and
+  each plant of the hub's tool are found (`tests/reader/hub_tests.rs`), and so is each hold of the
+  reader turned off (`each_hold_turned_off_lets_a_plant_pass`). The public functions of each value
+  type are stated in the adapter, asked or unasked, and held to the source both ways; the three left
+  unasked, `MediaType::parameter`, `MediaRange::parameter` and `MediaRange::matches`, are held by
+  `tests/value.rs` and `tests/accept.rs`. The refusal of `write_token_or_quoted_string` is the
+  `FieldSyntaxError` the reads give, and the adapter states its `QUOTED_CHARACTER` as a writer's
+  reason given with a syntax refusal (`writer_syntax`).
 - **The length is judged first**: a text past a limit, or short of one, is refused for that
   whatever else is wrong (`the_length_is_refused_whatever_else_is_wrong` and the suite's
   `choice-length-limit`). It counts code points, each ill-formed subpart of UTF-8 one, by
@@ -198,7 +222,7 @@ Each is easy to break silently; the test that holds it is named.
   and then them, with the places of its type and subtype in the text it would have appended
   (`the_options_on_the_media_type_are_judged_in_their_order`,
   `a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type`, the suite's
-  `Constraint` cases through `judge_value` in `tests/hub`, and
+  cases of an option on the value, whose value the reader writes again under them (`tests/hub`), and
   `options_are_judged_as_a_second_reading_judges_them`).
   `types` and `suffixes` compare without ASCII case, and a suffix ends a subtype after a `+` alone
   (`types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_plus`,
@@ -255,7 +279,7 @@ Each is easy to break silently; the test that holds it is named.
 - **`Reason`, `Constraint` and `MediaTypeParserError` are `#[non_exhaustive]`**, and so are the
   three variants of `MediaTypeParserError`, which a `compile_fail` doctest on the type holds: a
   program cannot make one. No test holds the attribute on the three enums. Clippy does, under `-D
-  warnings`: the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/main.rs`,
+  warnings`: the last arm of the matches on a `Reason` and a `Constraint` in `tests/hub/adapter.rs`,
   and the `_` arm of `the_errors_and_their_enums_may_gain_a_member` in `tests/surface.rs`, are
   `unreachable_patterns` errors where an enum is exhaustive. A member added to
   `MediaTypeParserError` has to be `Copy`, as the type is. `BuildError`'s field is private, held by
@@ -301,15 +325,15 @@ Each is easy to break silently; the test that holds it is named.
 - **Every read of a format agrees**: `read`, `read_str`, `read_value`, the three quiet forms and
   `is_valid`, of a `str`, a `String`, octets and a slice of a larger text, and the value function
   is called once and never for a refusal (`every_read_of_a_text_octets_and_a_slice_answers_alike`,
-  `the_value_function_is_handed_the_parts_once`, and `ask` in `tests/hub`, for every case).
+  `the_value_function_is_handed_the_parts_once`, and every read of every case in `tests/hub`).
 - **What a format reads it writes, to an equal media type, but where a length judges the canonical
   spelling**, and a refused write appends nothing
   (`what_a_format_reads_it_writes_but_where_min_length_judges_the_spelling`,
-  `a_write_is_held_to_the_bounds_and_a_refused_one_writes_nothing`, and `accepted_asks` in
-  `tests/hub`, which writes every accepted case into a `String` and a `Vec<u8>`). `read_str` and
+  `a_write_is_held_to_the_bounds_and_a_refused_one_writes_nothing`, and `tests/hub`, which writes
+  every accepted case into a `String` and a `Vec<u8>`, each with room and without). `read_str` and
   `write_str`, and `read_value` and `write_parts`, go both ways under every option
   (`the_text_as_given_is_written_where_it_is_read`,
-  `a_text_is_written_by_its_parts_where_a_read_hands_them`, and `accepted_asks`). A write of a
+  `a_text_is_written_by_its_parts_where_a_read_hands_them`, and `tests/hub`). A write of a
   slice answers as the read of that slice, its index from the slice's start, into a sink that keeps
   what it held, and each check answers as its write
   (`a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held`). A write
@@ -340,8 +364,8 @@ Each is easy to break silently; the test that holds it is named.
   it (`a_field_gives_a_media_type_the_weight_of_its_most_specific_range`).
 - **An `Accept` is written in its canonical text, which may be longer than the text read**, and a
   write is held to that length (`a_field_is_written_in_its_canonical_text`,
-  `a_write_is_held_to_the_length_and_a_refused_one_writes_nothing`, and `written` in
-  `tests/hub/accepts.rs`). Every read of a slice answers as its check, and every write of it, of
+  `a_write_is_held_to_the_length_and_a_refused_one_writes_nothing`, and every write of a case of
+  `accept` in `tests/hub`). Every read of a slice answers as its check, and every write of it, of
   the field and of the range it reads to, as the read of the text the write would append, into a
   sink that keeps what it held
   (`a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held` in `tests/accept.rs`).

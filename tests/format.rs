@@ -341,8 +341,9 @@ fn a_text_is_written_by_its_parts_where_a_read_hands_them() {
     });
     assert!(caught.is_err(), "parts that are no parts of the text");
     assert_eq!(sink, "Text/HTML; a=b");
-    // The length is judged before the parts, as the Java judges it: a text over the bound is
-    // refused for its length whatever parts it is given, and nothing panics.
+    // The length is judged before the parts, as the hub's `docs/surface.md` has a write by parts
+    // judge them, "after the length is judged": a text over the bound is refused for its length
+    // whatever parts it is given, and nothing panics.
     let short = MediaTypeFormat::builder().max_length(4).build().unwrap();
     let refused = short.write_parts(&mut sink, "abcdef/g", 0, 0);
     assert!(matches!(

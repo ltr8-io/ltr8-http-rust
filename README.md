@@ -111,7 +111,7 @@ first.
 | `write(sink, &media_type)` | appends the media type's canonical text to a `String` or a `Vec<u8>` |
 | `write_parts(sink, text, slash, subtype_end)` | appends a text whose parts stand where `read_value` hands them, as it is |
 | `write_str(sink, text)` | appends the text as given, where `read_str` reads it |
-| `is_writable(&media_type)`, `is_writable_parts(text, slash, subtype_end)`, `is_writable_str(text)` | whether the write writes it; it spells nothing and allocates nothing |
+| `is_writable(&media_type)`, `is_writable_parts(text, slash, subtype_end)`, `is_writable_str(text)` | whether the write writes it; it spells nothing, and allocates as What a judgement of a text allocates says |
 
 A text is anything that gives its bytes, borrowed: a `str`, a `String`, a slice of either, or
 octets that are no UTF-8. A range of a larger text is read from a slice of it, and nothing is
@@ -396,13 +396,13 @@ the best of five runs, with the answer checked before the clock starts and only 
 | a refusal | the same, in 8,192 octets | 117 µs |
 | a refusal, the dearest | the short names in descending order, the fault at the last octet, in 1,024 octets | 14.8 to 14.9 µs |
 | a refusal, the dearest | the same, in 8,192 octets | 195 µs |
-| a refusal for the length | 1,025 characters of ASCII, 1,024 the limit | 0.86 µs |
-| a refusal for the length | 8,193 characters of ASCII, 8,192 the limit | 6.7 µs |
-| a refusal for the length | 1,025 characters of two octets | 1.0 µs |
-| a refusal for the length | 8,193 characters of two octets | 7.6 µs |
-| a refusal for the length | 1,025 characters of three octets | 1.7 µs |
-| a refusal for the length | 8,193 characters of three octets | 11.4 µs |
-| a refusal for the length, settled by its octets | more than four times the limit in octets, of any size | 3 ns |
+| a refusal for the length, by `is_valid` or `try_read` | 1,025 characters of ASCII, 1,024 the limit | 0.86 µs |
+| a refusal for the length, by `is_valid` or `try_read` | 8,193 characters of ASCII, 8,192 the limit | 6.7 µs |
+| a refusal for the length, by `is_valid` or `try_read` | 1,025 characters of two octets | 1.0 µs |
+| a refusal for the length, by `is_valid` or `try_read` | 8,193 characters of two octets | 7.6 µs |
+| a refusal for the length, by `is_valid` or `try_read` | 1,025 characters of three octets | 1.7 µs |
+| a refusal for the length, by `is_valid` or `try_read` | 8,193 characters of three octets | 11.4 µs |
+| a refusal for the length, settled by its octets, by `is_valid` or `try_read` | more than four times the limit in octets, of any size | 3 ns |
 | a refusal for the form, after a count of all the limit | 1,024 characters of four octets, with no `/` | 2.8 µs |
 | a refusal for the form, after a count of all the limit | 8,192 characters of four octets, with no `/` | 20 µs |
 | a refusal for the form, after a count of all the limit | 8,192 characters of three octets, with no `/` | 18 µs |
@@ -420,11 +420,16 @@ the text is read once from the left. A text of 8,192 octets is read in 0.2 ms or
 A text of no more octets than the limit is not counted, since it cannot hold more code points than
 it has octets, and every media type that is read is ASCII, so no read row above holds a count. A
 text one octet past the limit is counted, which costs 0.8 µs for 1,024 octets of ASCII and 6.7 µs
-for 8,192: what the refusal of such a text costs. A refusal for the length is that count, to one
-code point past the limit, and then no more, so it costs by the width of the characters: from 0.9 µs
-for ASCII to 11.4 µs for characters of three octets, at the upper bound. It is not read at all where
-its octets settle the answer, which a text of more than four times the limit in octets does: 3 ns,
-of any size. The dearest refusal for the length is not one for the length but for the form: a text
+for 8,192: what the refusal of such a text costs. The rows of a refusal for the length are of
+`is_valid`, `try_read` and the other quiet reads, which count to one code point past the limit, and
+then no more, so they cost by the width of the characters: from 0.9 µs for ASCII to 11.4 µs for
+characters of three octets, at the upper bound. They do not read the text at all where its octets
+settle the answer, which a text of more than four times the limit in octets does: 3 ns, of any size.
+A refused `read`, and every call that answers the error, counts the whole text for the error's
+`count`, so its cost grows with the text's length: in a second measurement, 1.5 µs for 1,025
+characters of ASCII against 1.0 µs for `is_valid`, 26 µs for 8,193 characters of three octets
+against 14 µs, and 359 µs for 1,000,000 octets of ASCII against 5 ns. A caller that does not need the
+count asks `is_valid` or `try_read`. The dearest refusal for the length is not one for the length but for the form: a text
 of the limit's code points, in characters of four octets, is counted whole and then refused, 20 µs
 at 8,192 code points, which is 32,768 octets.
 
@@ -438,6 +443,23 @@ points may be of 32,768 octets, so a quarter of its octets is more than a quarte
 lists of a text of 4,679 `;` and 3,510 characters of four octets reach 56 KB, which is refused
 at the first of those characters. A test counts every allocation, and holds that ceiling
 (`a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most`).
+
+**What a judgement of a text allocates.** A judgement of a text makes the two lists while it reads
+the parameters, of where each stands and of their order, so that a repeated name is found by
+halving, and gives them back: two allocations, of 12 bytes for each of k places, where k is the
+fewer of the `;` after the subtype's end and a quarter of the octets after it. It makes them exactly
+where the length is admitted, a `/` is found, the type and the subtype are names, and after the
+subtype's end there are a `;` and at least four octets, whether a parameter stands there or not and
+whether the text is refused or not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`,
+`a/b;c` and `a b;c=d` do not. Of any other text it allocates nothing. The calls that judge a text
+are `is_valid`, `read_str`, `try_read_str`, `read_value`, `try_read_value`, `try_read`, `read`,
+`write_str`, `write_parts`, `is_writable_str` and `is_writable_parts`; a read that answers a media
+type makes its two allocations beside them. A write of a value and a check of one allocate nothing,
+but what the sink grows by. A text makes lists of at most 6,996 bytes at a `max_length` of 1,024,
+and 56,148 at 8,192. The lists are the library's one allocation in a check: a check with none would
+compare each name with every other, or hold a list of 4 KB on the stack at every call.
+`a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`
+holds the rule and the bound of 1,024.
 
 ## Origin
 

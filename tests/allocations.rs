@@ -168,8 +168,8 @@ fn a_refusal_of_the_most_octets_makes_lists_of_56_kb_at_most() {
     assert!(most < 57_000);
 }
 
-/// The text as given, a refusal with no `;`, the quiet reads that refuse and the checks of a write
-/// allocate nothing.
+/// Of a text with no room for a parameter, the text as given, a quiet read that refuses and the
+/// checks of a write allocate nothing, and a check of a value allocates nothing.
 #[test]
 fn the_text_as_given_a_refusal_and_a_check_allocate_nothing() {
     let standard = MediaTypeFormat::STANDARD;
@@ -225,56 +225,104 @@ fn a_write_allocates_only_what_the_sink_grows_by() {
     assert_eq!(count, (1, 0, 31));
 }
 
-/// A check makes no error. Of a text with no room for a parameter after its subtype, a `;` and four
-/// octets, it allocates nothing, and of one with room it allocates the two lists of where the
-/// parameters stand and in what order, each once and given back, which the halving check of a
-/// repeated parameter needs, whether the answer is true or false. A check of a value allocates
-/// nothing.
+/// Every call that judges a text, of a text with no room for a parameter after its subtype's end,
+/// a `;` and four octets, allocates nothing, and of one with room the two lists of where the
+/// parameters stand and of their order, each once and given back, 12 bytes for each place, whether
+/// a parameter stands there or not and whether the answer is true or false. A read that answers a
+/// media type makes its two allocations beside them. A write and a check of a value allocate
+/// nothing. A text of 1,024 code points makes lists of 6,996 bytes at most.
 #[test]
-fn a_check_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter() {
+fn a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter() {
     let standard = MediaTypeFormat::STANDARD;
-    let media_type = standard.read("a/b;c=d;e=f").unwrap();
-    let narrow = MediaTypeFormat::builder().max_length(5).build().unwrap();
-    let mut sink = String::with_capacity(8);
-    for (text, valid) in [
-        ("a/b", true),
-        ("a/b c", false),
-        ("a/\u{1F600}", false),
-        ("a/b;c", false),
+    let mut text_sink = String::with_capacity(64);
+    let mut octet_sink = Vec::with_capacity(64);
+    for (text, valid, bytes) in [
+        ("a/b", true, 0),
+        ("a/b c", false, 0),
+        ("a/\u{1F600}", false, 0),
+        ("a/b;c", false, 0),
+        ("a b;c=d", false, 0),
+        ("a/b;c=d", true, 12),
+        ("a/b;;;;", true, 12),
+        ("a/b;  ;", true, 12),
+        ("a/b;c=d;e=f", true, 24),
+        ("a/b;c=d;C=f", false, 24),
+        ("a/b;c=d;e", false, 12),
     ] {
-        let ((), count) = counted(|| {
-            assert_eq!(standard.is_valid(text), valid);
-            assert_eq!(standard.is_writable_str(text), valid);
-            assert_eq!(standard.is_writable_parts(text, 1, 3), valid);
-            assert_eq!(standard.write_str(&mut sink, text).is_ok(), valid);
-        });
-        assert_eq!((count.0, count.1), (0, 0), "{text:?}");
-    }
-    for (text, valid) in [
-        ("a/b;c=d;e=f", true),
-        ("a/b;c=d;C=f", false),
-        ("a/b;c=d;e", false),
-    ] {
-        let checks: [&dyn Fn() -> bool; 4] = [
-            &|| standard.is_valid(text),
-            &|| standard.is_writable_str(text),
-            &|| standard.is_writable_parts(text, 1, 3),
-            &|| standard.read_str(text).is_ok(),
+        let lists = if bytes == 0 { (0, 0, 0) } else { (2, 0, bytes) };
+        let calls: [(&str, &dyn Fn() -> bool); 7] = [
+            ("is_valid", &|| standard.is_valid(text)),
+            ("read_str", &|| standard.read_str(text).is_ok()),
+            ("try_read_str", &|| standard.try_read_str(text).is_some()),
+            ("read_value", &|| {
+                standard.read_value(text, |_, _, _| ()).is_ok()
+            }),
+            ("try_read_value", &|| {
+                standard.try_read_value(text, |_, _, _| ()).is_some()
+            }),
+            ("is_writable_str", &|| standard.is_writable_str(text)),
+            ("is_writable_parts", &|| {
+                standard.is_writable_parts(text, 1, 3)
+            }),
         ];
-        for check in checks {
-            let (answer, count) = counted(check);
-            assert_eq!(answer, valid, "{text:?}");
-            assert_eq!((count.0, count.1), (2, 0), "{text:?}");
+        for (name, call) in calls {
+            let (answer, count) = counted(call);
+            assert_eq!(answer, valid, "{name} {text:?}");
+            assert_eq!(count, lists, "{name} {text:?}");
         }
-        if !valid {
-            let (answer, count) = counted(|| standard.try_read(text));
-            assert!(answer.is_none());
-            assert_eq!((count.0, count.1), (2, 0), "{text:?}");
+        let (answer, count) = counted(|| standard.write_str(&mut text_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        let (answer, count) = counted(|| standard.write_str(&mut octet_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        if text.find('/') == Some(1) {
+            // The text's own parts: the subtype ends at the first `;`, space or tab, or the end.
+            let end = text[2..]
+                .find([';', ' ', '\t'])
+                .map_or(text.len(), |at| at + 2);
+            let (answer, count) = counted(|| standard.write_parts(&mut octet_sink, text, 1, end));
+            assert_eq!(
+                (answer.is_ok(), count),
+                (valid, lists),
+                "write_parts {text:?}"
+            );
         }
+        let (answer, count) = counted(|| standard.try_read(text));
+        if valid {
+            let media_type = answer.unwrap();
+            assert_eq!((count.0, count.1), (lists.0 + 2, 0), "try_read {text:?}");
+            let ((), count) = counted(|| {
+                assert!(standard.is_writable(&media_type));
+                standard.write(&mut text_sink, &media_type).unwrap();
+            });
+            assert_eq!(count, (0, 0, 0), "{text:?}");
+        } else {
+            assert_eq!(count, lists, "try_read {text:?}");
+            let (answer, count) = counted(|| standard.read(text));
+            assert!(answer.is_err());
+            assert_eq!(count, lists, "read {text:?}");
+        }
+        text_sink.clear();
+        octet_sink.clear();
     }
-    let ((), count) = counted(|| {
-        assert!(standard.is_writable(&media_type));
-        assert!(!narrow.is_writable(&media_type));
-    });
-    assert_eq!(count, (0, 0, 0));
+    // The most of a text of 1,024 code points: 583 `;` and 438 characters of four octets.
+    let mut most = 0;
+    for semicolons in [500, 582, 583, 584, 700] {
+        let text = format!(
+            "a/b{}{}",
+            ";".repeat(semicolons),
+            "\u{1f600}".repeat(1024 - 3 - semicolons)
+        );
+        let ((), count) = counted(|| assert!(!standard.is_valid(&text)));
+        assert_eq!((count.0, count.1), (2, 0));
+        most = most.max(count.2);
+    }
+    assert_eq!(most, 6_996);
 }

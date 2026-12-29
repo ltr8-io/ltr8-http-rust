@@ -371,6 +371,28 @@ fn display(f: &mut fmt::Formatter<'_>, spell: impl Fn(&mut dyn FnMut(&str))) -> 
 /// ```compile_fail,E0451
 /// let _ = ltr8_http::AcceptFormat { min_length: 9, max_length: 1 };
 /// ```
+///
+/// # What a judgement of a text allocates
+///
+/// A judgement of a range makes the two lists that a media type's does, as
+/// [`MediaTypeFormat`](crate::MediaTypeFormat#what-a-judgement-of-a-text-allocates) states them: 12
+/// bytes for each of k places, k the fewer of the `;` after the subtype's end and a quarter of the
+/// octets after it, a weight among them, exactly where the length is admitted, a `/` is found, the
+/// type and the subtype are names or `*` where a range admits it, and after the subtype's end there
+/// are a `;` and at least four octets, whether the range is refused or not. A judgement of a field
+/// makes them for each element with room, up to the first refused, each given back before the next,
+/// and makes no list of ranges: a field of 8,192 code points makes 2,048 allocations at most, since
+/// an element with room is at least seven octets and a comma. Of any other text it allocates
+/// nothing.
+///
+/// The calls that judge a text are [`is_valid`](Self::is_valid), [`read_str`](Self::read_str),
+/// [`try_read_str`](Self::try_read_str), [`write_str`](Self::write_str),
+/// [`is_writable_str`](Self::is_writable_str), [`read`](Self::read), [`try_read`](Self::try_read),
+/// [`is_valid_media_range`](Self::is_valid_media_range),
+/// [`read_media_range`](Self::read_media_range) and
+/// [`try_read_media_range`](Self::try_read_media_range). A read that answers a value makes its
+/// allocations beside them. A write of a value and a check of one allocate nothing, but what the
+/// sink grows by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AcceptFormat {
     min_length: u64,
@@ -430,7 +452,10 @@ impl AcceptFormat {
     ///
     /// # Errors
     ///
-    /// The text is of a length that the options refuse, or an element of it is no media range.
+    /// The text is of a length that the options refuse, or an element of it is no media range. A
+    /// refusal for the length counts the whole text for its `count`, where the quiet forms and the
+    /// checks count no further than one code point past the bound. It allocates as [What a
+    /// judgement of a text allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Accept, AcceptParserError> {
         let text = text.as_ref();
         let mut ranges = Vec::new();
@@ -440,7 +465,8 @@ impl AcceptFormat {
     }
 
     /// The `Accept` that [`read`](Self::read) answers, or `None` where it refuses. It makes no
-    /// error.
+    /// error. It allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Accept> {
         let mut ranges = Vec::new();
@@ -450,7 +476,8 @@ impl AcceptFormat {
 
     /// Reads the text and answers it as it was given, borrowed: a text that [`read`](Self::read)
     /// reads, judged by every option as `read` judges it, and refused where `read` refuses it, with
-    /// the same error. It is not the canonical text, and no range is made.
+    /// the same error. It is not the canonical text, and no range is made. It allocates as [What a
+    /// judgement of a text allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -466,7 +493,8 @@ impl AcceptFormat {
     }
 
     /// The text that [`read_str`](Self::read_str) answers, or `None` where it refuses. It makes no
-    /// error.
+    /// error. It allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
         let text = text.as_ref();
@@ -474,7 +502,9 @@ impl AcceptFormat {
         Some(judged_str(text))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no range and no error.
+    /// Whether [`read`](Self::read) reads the text. It makes no range and no error. It allocates as
+    /// [What a judgement of a text allocates](AcceptFormat#what-a-judgement-of-a-text-allocates)
+    /// says.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge_field(text.as_ref(), None).is_ok()
@@ -486,7 +516,8 @@ impl AcceptFormat {
     /// field's read refuses it at the ends of the value it is handed, and a comma outside a quoted
     /// string is a character no name or token holds. The empty text is no range, `NoSlash` at 0.
     /// With [`field::list_elements`](crate::field::list_elements), it reads each element of a list
-    /// a caller splits itself.
+    /// a caller splits itself. It allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -501,13 +532,16 @@ impl AcceptFormat {
     }
 
     /// The range that [`read_media_range`](Self::read_media_range) answers, or `None` where it
-    /// refuses. It makes no error.
+    /// refuses. It makes no error. It allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn try_read_media_range<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<MediaRange> {
         self.judge_range(text.as_ref()).ok()
     }
 
-    /// Whether [`read_media_range`](Self::read_media_range) reads the text. It makes no error.
+    /// Whether [`read_media_range`](Self::read_media_range) reads the text. It makes no error. It
+    /// allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn is_valid_media_range<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         let text = text.as_ref();
@@ -549,7 +583,8 @@ impl AcceptFormat {
     }
 
     /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a field read
-    /// and written goes both ways unchanged under every option.
+    /// and written goes both ways unchanged under every option. It allocates as [What a judgement
+    /// of a text allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     ///
     /// # Errors
     ///
@@ -578,7 +613,8 @@ impl AcceptFormat {
     }
 
     /// Whether [`write_str`](Self::write_str) writes the text, which is where
-    /// [`is_valid`](Self::is_valid) is true.
+    /// [`is_valid`](Self::is_valid) is true. It allocates as [What a judgement of a text
+    /// allocates](AcceptFormat#what-a-judgement-of-a-text-allocates) says.
     #[must_use]
     pub fn is_writable_str(&self, text: &str) -> bool {
         self.is_valid(text)

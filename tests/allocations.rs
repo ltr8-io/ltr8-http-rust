@@ -397,50 +397,99 @@ fn a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room
     assert_eq!(most, 6_996);
 }
 
-/// A check of `Accept` makes no error and no list of ranges. Of a field with no range that has room
-/// for a parameter after its subtype, a `;` and four octets, a weight among them, it allocates
-/// nothing, and each range with room makes the two lists of where its parameters stand, once and
-/// given back, whether the answer is true or false. A check of a value allocates nothing.
+/// Every call of `AcceptFormat` that judges a text makes no error and no list of ranges, and of a
+/// field with no element that has room for a parameter after its subtype's end, a `;` and four
+/// octets, a weight among them, allocates nothing; each element with room, up to the first refused,
+/// makes the two lists of where its parameters stand and of their order, once and given back, 12
+/// bytes for each place, whether the answer is true or false. A write and a check of a value
+/// allocate nothing. A field of 8,192 code points of the shortest such elements makes 2,048.
 #[test]
-fn a_check_of_accept_allocates_nothing_but_the_two_lists_of_a_range_with_room_for_a_parameter() {
+fn a_judgement_of_a_field_or_a_range_allocates_nothing_but_the_two_lists_of_each_with_room() {
     let standard = AcceptFormat::STANDARD;
     let accept = standard.read("a/b;c=d, e/f").unwrap();
     let narrow = AcceptFormat::builder().max_length(5).build().unwrap();
-    for (text, valid, lists) in [
-        ("a/b, c/d", true, 0),
-        ("a/b, c/d;q=1", true, 2),
-        ("a/b, c", false, 0),
-        ("a/b;c, d/e", false, 0),
-        ("a/b;c=d, e/f", true, 2),
-        ("a/b;c=d;C=e", false, 2),
-        ("a/b;c=d, e/f;g=h", true, 4),
-        ("a/b;c=d, e", false, 2),
+    let mut text_sink = String::with_capacity(64);
+    let mut octet_sink = Vec::with_capacity(64);
+    for (text, valid, lists, bytes) in [
+        ("a/b, c/d", true, 0, 0),
+        ("a/b, c", false, 0, 0),
+        ("a/b;c, d/e", false, 0, 0),
+        ("a/b, c/d;q=1", true, 2, 12),
+        ("a/b;;;;, e/f", true, 2, 12),
+        ("a/b;c=d, e/f", true, 2, 12),
+        ("a/b;c=d;C=e", false, 2, 24),
+        ("a/b;c=d, e/f;g=h", true, 4, 24),
+        ("a/b;c=d, e", false, 2, 12),
+        ("a/b;c=d;C=e, f/g;h=i", false, 2, 24),
     ] {
-        let checks: [&dyn Fn() -> bool; 3] = [
-            &|| standard.is_valid(text),
-            &|| standard.is_writable_str(text),
-            &|| standard.read_str(text).is_ok(),
+        let lists = if lists == 0 {
+            (0, 0, 0)
+        } else {
+            (lists, 0, bytes)
+        };
+        let calls: [(&str, &dyn Fn() -> bool); 4] = [
+            ("is_valid", &|| standard.is_valid(text)),
+            ("read_str", &|| standard.read_str(text).is_ok()),
+            ("try_read_str", &|| standard.try_read_str(text).is_some()),
+            ("is_writable_str", &|| standard.is_writable_str(text)),
         ];
-        for check in checks {
-            let (answer, count) = counted(check);
-            assert_eq!(answer, valid, "{text:?}");
-            assert_eq!((count.0, count.1), (lists, 0), "{text:?}");
+        for (name, call) in calls {
+            let (answer, count) = counted(call);
+            assert_eq!(answer, valid, "{name} {text:?}");
+            assert_eq!(count, lists, "{name} {text:?}");
         }
+        let (answer, count) = counted(|| standard.write_str(&mut text_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        let (answer, count) = counted(|| standard.write_str(&mut octet_sink, text));
+        assert_eq!(
+            (answer.is_ok(), count),
+            (valid, lists),
+            "write_str {text:?}"
+        );
+        text_sink.clear();
+        octet_sink.clear();
     }
-    for (text, valid, lists) in [
+    for (text, valid, bytes) in [
         ("a/b", true, 0),
-        ("a/b;c=d", true, 2),
-        ("a/b;c=d;C=e", false, 2),
+        ("a/b;c", false, 0),
+        ("a/b;c=d", true, 12),
+        ("*/*;;;;", true, 12),
+        ("a/b;c=d;C=e", false, 24),
     ] {
+        let lists = if bytes == 0 { (0, 0, 0) } else { (2, 0, bytes) };
         let (answer, count) = counted(|| standard.is_valid_media_range(text));
-        assert_eq!(answer, valid, "{text:?}");
-        assert_eq!((count.0, count.1), (lists, 0), "{text:?}");
+        assert_eq!(
+            (answer, count),
+            (valid, lists),
+            "is_valid_media_range {text:?}"
+        );
+        if !valid {
+            let (answer, count) = counted(|| standard.try_read_media_range(text));
+            assert_eq!((answer.is_some(), count), (false, lists), "{text:?}");
+            let (answer, count) = counted(|| standard.read_media_range(text));
+            assert_eq!((answer.is_ok(), count), (false, lists), "{text:?}");
+        }
     }
     let ((), count) = counted(|| {
         assert!(standard.is_writable(&accept));
         assert!(!narrow.is_writable(&accept));
         assert!(standard.is_writable_media_range(&accept.ranges()[0]));
         assert!(!narrow.is_writable_media_range(&accept.ranges()[0]));
+        standard.write(&mut text_sink, &accept).unwrap();
+        standard
+            .write_media_range(&mut octet_sink, &accept.ranges()[0])
+            .unwrap();
     });
     assert_eq!(count, (0, 0, 0));
+    // An element with room is at least `a/b;;;;`, seven octets, and a comma.
+    let wide = AcceptFormat::builder().max_length(8192).build().unwrap();
+    let field = ["a/b;;;;"; 1024].join(",");
+    assert_eq!(field.len(), 8191);
+    let (answer, count) = counted(|| wide.is_valid(&field));
+    assert!(answer);
+    assert_eq!(count, (2048, 0, 12_288));
 }

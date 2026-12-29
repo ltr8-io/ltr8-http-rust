@@ -349,8 +349,12 @@ Each is easy to break silently; the test that holds it is named.
   nothing
   (`a_read_of_accept_makes_its_list_once_and_its_checks_allocate_nothing`,
   `the_field_grammar_allocates_only_an_unescaped_quoted_string`), but the two lists of each range
-  with room for a parameter, as a media type's check makes them
-  (`a_check_of_accept_allocates_nothing_but_the_two_lists_of_a_range_with_room_for_a_parameter`).
+  with room for a parameter, a weight among them, as a media type's judgement makes them, up to
+  the first range refused, each given back before the next: 2,048 allocations at most for a field
+  of 8,192 code points. The calls are `is_valid`, `read_str`, `try_read_str`, `write_str`,
+  `is_writable_str`, `read`, `try_read`, `is_valid_media_range`, `read_media_range` and
+  `try_read_media_range`; the README and the rustdoc of `AcceptFormat` state it
+  (`a_judgement_of_a_field_or_a_range_allocates_nothing_but_the_two_lists_of_each_with_room`).
 - **The refusals of `Accept` and of the field grammar hold nothing of the text**, each message and
   `Debug` compared whole (`a_refusal_of_accept_says_what_and_where_and_nothing_of_the_text`,
   `a_refusal_of_the_field_grammar_says_what_and_where_and_nothing_of_the_text`,

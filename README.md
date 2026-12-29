@@ -679,6 +679,19 @@ compare each name with every other, or hold a list of 4 KB on the stack at every
 `a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`
 holds the rule and the bound of 1,024.
 
+`AcceptFormat` judges each range so, a weight among its parameters and a type or a subtype of `*`
+where a range admits it. A judgement of a field makes the two lists for each element with room, up
+to the first refused, each given back before the next, and no list of ranges; a field of 8,192 code
+points makes 2,048 allocations at most, since an element with room is at least seven octets and a
+comma, 12,288 bytes for `a/b;;;;` given 1,024 times. The calls that judge a text are `is_valid`,
+`read_str`, `try_read_str`, `write_str`, `is_writable_str`, `read`, `try_read`,
+`is_valid_media_range`, `read_media_range` and `try_read_media_range`; a read that answers a value
+makes its allocations beside them. A write of a value and a check of one allocate nothing, but what
+the sink grows by. A refused `read` and `read_media_range` count the whole text for the error's
+`count`, as a media type's does, at the same cost.
+`a_judgement_of_a_field_or_a_range_allocates_nothing_but_the_two_lists_of_each_with_room` holds
+the rule and the bound.
+
 ## Origin
 
 This port is written from the hub's documents, its

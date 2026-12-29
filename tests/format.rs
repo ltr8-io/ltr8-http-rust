@@ -512,3 +512,79 @@ fn from_str_is_the_standard_read_and_display_is_unbounded() {
     assert_eq!(long.to_string().len(), 2006);
     assert!(!MediaTypeFormat::STANDARD.is_writable(&long));
 }
+
+/// A write of a text, and of its parts, answers as the read of the same slice: written whole where
+/// it is read, and refused with the read's error where it is refused, an index counted in bytes
+/// from the slice's start. The slice is cut from a larger text that holds a character beyond U+FFFF
+/// before it, so an index of the larger text's would differ. Each sink, a `String` and a `Vec<u8>`
+/// that hold text already, the second octets that are no UTF-8, keeps what it held, gains the text
+/// alone where the write succeeds and nothing where it is refused; and each check answers true
+/// exactly where its write succeeds.
+#[test]
+fn a_write_of_a_slice_answers_as_its_read_and_keeps_what_its_sink_held() {
+    let widest = MediaTypeFormat::builder().max_length(8192).build().unwrap();
+    let mut random = Random(0x0053_4C49_4345);
+    let before = "\u{1F600}x/y;";
+    let (mut written, mut refused) = (0, 0);
+    for _ in 0..20_000 {
+        let Ok(text) = String::from_utf8(text(&mut random, 8)) else {
+            continue;
+        };
+        let larger = format!("{before}{text};\"\\");
+        let slice = &larger[before.len()..before.len() + text.len()];
+        let parts = widest.read_value(slice, |_, slash, end| (slash, end)).ok();
+        for format in formats() {
+            let read = format.read(slice).map(|_| ());
+            let mut sink = String::from("\u{1F600}<");
+            let mut octets = b"\xFF\xC3<".to_vec();
+            assert_eq!(format.write_str(&mut sink, slice), read, "{slice:?}");
+            assert_eq!(format.write_str(&mut octets, slice), read);
+            assert_eq!(format.is_writable_str(slice), read.is_ok());
+            if let Some((slash, end)) = parts {
+                assert_eq!(format.write_parts(&mut sink, slice, slash, end), read);
+                assert_eq!(format.write_parts(&mut octets, slice, slash, end), read);
+                assert_eq!(format.is_writable_parts(slice, slash, end), read.is_ok());
+            }
+            let times = if parts.is_some() { 2 } else { 1 };
+            if read.is_ok() {
+                written += 1;
+                assert_eq!(sink, format!("\u{1F600}<{}", slice.repeat(times)));
+                assert_eq!(
+                    octets,
+                    [b"\xFF\xC3<", slice.repeat(times).as_bytes()].concat()
+                );
+            } else {
+                refused += 1;
+                assert_eq!(sink, "\u{1F600}<");
+                assert_eq!(octets, b"\xFF\xC3<");
+            }
+        }
+    }
+    assert!(written > 10_000 && refused > 20_000, "{written} {refused}");
+    // A fault after the character beyond U+FFFF is at its byte in the slice, and not in the
+    // larger text: a quoted value that holds one is refused at its first octet, 7.
+    let larger = format!("{before}a/b;c=\"\u{1F600}\"");
+    let slice = &larger[before.len()..];
+    let fault = MediaTypeFormat::STANDARD.read(slice).unwrap_err();
+    assert!(matches!(
+        fault,
+        MediaTypeParserError::Syntax {
+            reason: Reason::QuotedCharacter,
+            index: Some(7),
+            ..
+        }
+    ));
+    let mut sink = String::from("<");
+    assert_eq!(
+        MediaTypeFormat::STANDARD.write_str(&mut sink, slice),
+        Err(fault)
+    );
+    assert_eq!(
+        MediaTypeFormat::STANDARD.write_parts(&mut sink, slice, 1, 3),
+        Err(fault)
+    );
+    // Octets that are no UTF-8 before the slice change nothing of it either.
+    let octets = [b"\xFF\xFE/".as_slice(), b"a/b;c=\"\xF0\x9F\x98\x80\""].concat();
+    assert_eq!(MediaTypeFormat::STANDARD.read(&octets[3..]), Err(fault));
+    assert_eq!(sink, "<");
+}

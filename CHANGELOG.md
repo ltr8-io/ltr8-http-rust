@@ -8,6 +8,9 @@ port; its patch is this port's own.
 The parser is replaced by a format, one value that reads a media type and writes it under the same
 options (Refs ltr8-io/ltr8-io-standards#99). Each break below is against 1.0.0.
 
+The tests read the hub's suite at version 3 of the case format, through the reader the Rust ports
+share. The published crate is unchanged by it.
+
 Removed:
 
 - `MediaTypeParser` and `MediaTypeParserBuilder`, with `ANY`, `builder()`, `parse`, `is_valid` and

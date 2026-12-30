@@ -445,14 +445,19 @@ fn a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type() {
         .suffixes(&["xml"])
         .build()
         .unwrap();
+    // `Text/Plain ; A=b` is written `text/plain;a=b`, whose parameter begins at 11.
     assert!(matches!(
         written(&options, &value),
         Err(MediaTypeParserError::Syntax {
             reason: Reason::Parameter,
-            index: None,
+            index: Some(11),
             ..
         })
     ));
+    assert_eq!(
+        written(&options, &value),
+        options.read(&value.to_string()).map(|_| ())
+    );
     // `false` writes the parameters, and the options after it judge.
     let reading = MediaTypeFormat::builder()
         .refuse_parameters(false)

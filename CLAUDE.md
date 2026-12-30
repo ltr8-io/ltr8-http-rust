@@ -227,8 +227,8 @@ Each is easy to break silently; the test that holds it is named.
   (`a_judgement_under_refuse_parameters_makes_no_list`).
 - **The options on the media type are judged in the order `types`, `suffixes`**, after the text is
   read, and a write judges the length of the canonical text first, then a parameter under
-  `refuse_parameters`, refused for `Parameter` with no index, and then them, with the places of
-  its type and subtype in the text it would have appended
+  `refuse_parameters`, refused for `Parameter` at the first parameter of that text, and then
+  them, with the places of its type and subtype in the text it would have appended
   (`the_options_on_the_media_type_are_judged_in_their_order`,
   `a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type`, the suite's
   cases of an option on the value, whose value the reader writes again under them (`tests/hub`), and

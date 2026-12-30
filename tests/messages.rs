@@ -97,16 +97,16 @@ fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
         assert_eq!(refusal.to_string(), message);
         assert_eq!(format!("{refusal:?}"), debug);
     }
-    // A write of a value has no text to point into, so its refusal names no index.
-    let media_type = MediaTypeFormat::STANDARD.read("a/b;SECRET=c").unwrap();
+    // A write of a value is refused at the first parameter of the canonical text it would append.
+    let media_type = MediaTypeFormat::STANDARD.read("a/b; SECRET=c").unwrap();
     let refusal = refusing.write(&mut String::new(), &media_type).unwrap_err();
     assert_eq!(
         refusal.to_string(),
-        "a parameter, which refuse_parameters refuses"
+        "a parameter, which refuse_parameters refuses, at byte 4"
     );
     assert_eq!(
         format!("{refusal:?}"),
-        "Syntax { reason: Parameter, index: None }"
+        "Syntax { reason: Parameter, index: Some(4) }"
     );
 }
 

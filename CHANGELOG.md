@@ -37,9 +37,10 @@ Added:
   type with a parameter is no text of the format: a read refuses it as a `Syntax` for `Parameter`
   at the parameter's first character, after the `;` and the spaces and tabs that follow it,
   judged at the first parameter and before any fault of its own, and a write of a media type with
-  a parameter refuses it for `Parameter` with no index, after the length and before `types` and
-  `suffixes`. An empty parameter is none, so `text/plain;` and `text/plain; ;` are read. Only the
-  media type takes the option. ltr8-io/ltr8-http#56.
+  a parameter refuses it for `Parameter` as the read of its canonical text would, at the first
+  parameter of that text, after the length and before `types` and `suffixes`. An empty parameter
+  is none, so `text/plain;` and `text/plain; ;` are read. Only the media type takes the option.
+  ltr8-io/ltr8-http#56.
 - The reads `read`, `read_str`, the text as given and borrowed, and `read_value`, which hands a
   caller's function the text as given, the index of its `/` and the index where its subtype ends;
   `try_read`, `try_read_str` and `try_read_value`, which answer `None` and make no error; and

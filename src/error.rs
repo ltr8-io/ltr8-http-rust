@@ -36,7 +36,8 @@ pub enum Reason {
     /// A parameter, where the format's `refuse_parameters` is `true`: after a `;` and the spaces
     /// and tabs that follow it, a character other than `;`. It is judged at the first parameter,
     /// before any fault of the parameter's own. The index is that character's first byte. A write
-    /// of a media type with a parameter gives it with no index.
+    /// of a media type with a parameter gives it at the first parameter of the canonical text the
+    /// write would have appended, as the read of that text gives it.
     Parameter,
     /// A parameter that is not a name followed by `=`. The index is the first byte after the
     /// name's characters, or the length of the text where it ends there.
@@ -111,15 +112,15 @@ pub enum MediaTypeParserError {
     ///
     /// A read gives it, and a write of a text ([`write_str`](crate::MediaTypeFormat::write_str),
     /// [`write_parts`](crate::MediaTypeFormat::write_parts)), which judges the text as a read does.
-    /// A write of a media type gives it only for [`Reason::Parameter`], with no index, as the read
-    /// of its text under `refuse_parameters` would refuse it.
+    /// A write of a media type gives it only for [`Reason::Parameter`], as the read of its
+    /// canonical text under `refuse_parameters` would refuse it, its index into that text.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: Reason,
-        /// Where, in bytes from the start of the text given, which stands before a character.
-        /// [`Reason::NoSlash`] has none, and neither has [`Reason::Parameter`] of a write of a
-        /// media type.
+        /// Where, in bytes from the start of the text, which stands before a character: of a read,
+        /// the text given, and of a write of a media type, the canonical text it would have
+        /// appended. Only [`Reason::NoSlash`] has none.
         index: Option<usize>,
     },
     /// The text read, or the text a write would append, is of a length that the format's options

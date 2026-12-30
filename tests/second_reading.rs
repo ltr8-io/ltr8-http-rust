@@ -832,8 +832,8 @@ fn options_are_judged_as_a_second_reading_judges_them() {
             assert_eq!(format.is_valid(text), wanted.is_ok());
             if let Ok(media_type) = MediaTypeFormat::builder().build().unwrap().read(text) {
                 // A write judges the canonical text it would append, by its length, a parameter
-                // and then the options on the media type, as a read of that text would, but that
-                // a parameter is refused with no index.
+                // and then the options on the media type, as a read of that text would, and a
+                // parameter is refused at its index in that text.
                 let canonical = media_type.to_string();
                 let by_value = match judged(
                     canonical.as_bytes(),
@@ -844,7 +844,7 @@ fn options_are_judged_as_a_second_reading_judges_them() {
                     suffixes.as_deref(),
                 ) {
                     Err(Err(constraint)) => Some(Err(constraint)),
-                    Err(Ok((Reason::Parameter, Some(_)))) => Some(Ok(Reason::Parameter)),
+                    Err(Ok(refusal @ (Reason::Parameter, Some(_)))) => Some(Ok(refusal)),
                     Err(Ok(refusal)) => panic!("the canonical text {canonical} is {refusal:?}"),
                     Ok(()) => None,
                 };
@@ -855,11 +855,9 @@ fn options_are_judged_as_a_second_reading_judges_them() {
                         MediaTypeParserError::Length { constraint, .. }
                         | MediaTypeParserError::Constraint { constraint, .. },
                     ) => Some(Err(constraint)),
-                    Err(MediaTypeParserError::Syntax {
-                        reason,
-                        index: None,
-                        ..
-                    }) => Some(Ok(reason)),
+                    Err(MediaTypeParserError::Syntax { reason, index, .. }) => {
+                        Some(Ok((reason, index)))
+                    }
                     Err(other) => panic!("a write of a media type is {other:?}"),
                 };
                 assert_eq!(

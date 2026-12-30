@@ -21,6 +21,7 @@ pub(crate) enum Kind {
     SubtypeCharacter,
     TrailingWhitespace,
     Separator,
+    Parameter,
     ParameterName,
     UnclosedQuote,
     QuotedPair,
@@ -42,6 +43,7 @@ impl Kind {
             Self::SubtypeCharacter => Reason::SubtypeCharacter,
             Self::TrailingWhitespace => Reason::TrailingWhitespace,
             Self::Separator => Reason::Separator,
+            Self::Parameter => Reason::Parameter,
             Self::ParameterName => Reason::ParameterName,
             Self::UnclosedQuote => Reason::UnclosedQuote,
             Self::QuotedPair => Reason::QuotedPair,
@@ -62,7 +64,8 @@ impl Kind {
             Self::SubtypeLength => AcceptReason::SubtypeLength,
             Self::SubtypeCharacter => AcceptReason::SubtypeCharacter,
             Self::TrailingWhitespace => AcceptReason::TrailingWhitespace,
-            Self::Separator => AcceptReason::Separator,
+            // A range is read under no option, so none is refused for a parameter.
+            Self::Separator | Self::Parameter => AcceptReason::Separator,
             Self::ParameterName => AcceptReason::ParameterName,
             Self::UnclosedQuote => AcceptReason::UnclosedQuote,
             Self::QuotedPair => AcceptReason::QuotedPair,
@@ -208,8 +211,9 @@ pub(crate) fn lower_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
 /// Reads the text as a media type. Its length the caller has judged to be at most 8,192 code
 /// points, which are at most 32,768 octets, so every place fits 16 bits. The faults are found in
 /// this order: the `/`, a media range, the type, the subtype, then the parameters from the left,
-/// each one wholly before the next.
-pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {
+/// each one wholly before the next. Under `refuse_parameters` the first parameter is refused at its
+/// first character, before any fault of its own.
+pub(crate) fn scan(text: &[u8], refuse_parameters: bool) -> Result<Scanned, Fault> {
     assert!(
         text.len() <= usize::from(u16::MAX),
         "the length is judged before the text is read"
@@ -228,7 +232,7 @@ pub(crate) fn scan(text: &[u8]) -> Result<Scanned, Fault> {
     }
     judge_type(text, slash)?;
     judge_subtype(text, slash, subtype_end)?;
-    let (params, order, _) = parameters(text, subtype_end, false)?;
+    let (params, order, _) = parameters(text, subtype_end, false, refuse_parameters)?;
     Ok(Scanned {
         slash,
         subtype_end,
@@ -262,7 +266,7 @@ pub(crate) fn scan_range(text: &[u8]) -> Result<Scanned, Fault> {
     if !any_subtype {
         judge_subtype(text, slash, subtype_end)?;
     }
-    let (params, order, weight) = parameters(text, subtype_end, true)?;
+    let (params, order, weight) = parameters(text, subtype_end, true, false)?;
     let weight = match weight {
         None => ONE,
         Some((from, to)) => qvalue(&text[from..to]).map_err(|at| (Kind::Weight, from + at))?,
@@ -329,7 +333,8 @@ pub(crate) fn qvalue(value: &[u8]) -> Result<u16, usize> {
     Ok(weight)
 }
 
-/// `*( OWS ";" OWS [ parameter ] )` from `at`, which is where the subtype ends. Of a range, a
+/// `*( OWS ";" OWS [ parameter ] )` from `at`, which is where the subtype ends, or under
+/// `refuse` `*( OWS ";" OWS )`, whose first character of a parameter is refused. Of a range, a
 /// parameter named `q` in any case is its weight: its value, quotes and all, is answered apart and
 /// judged by the caller, and a second one is a repeated name.
 #[allow(clippy::type_complexity)]
@@ -337,10 +342,16 @@ fn parameters(
     text: &[u8],
     mut at: usize,
     range: bool,
+    refuse: bool,
 ) -> Result<(Vec<Param>, Vec<u16>, Option<(usize, usize)>), Fault> {
     // A parameter is at least four octets, `;a=b`, and begins at a `;`. So no text holds more than
-    // either number, and the list is made once.
-    let semicolons = text[at..].iter().filter(|&&octet| octet == b';').count();
+    // either number, and the list is made once. Under `refuse` no parameter is kept, and a list of
+    // no place allocates nothing.
+    let semicolons = if refuse {
+        0
+    } else {
+        text[at..].iter().filter(|&&octet| octet == b';').count()
+    };
     let most = semicolons.min((text.len() - at) / 4);
     let mut params: Vec<Param> = Vec::with_capacity(most);
     // The names so far, in order, so that a name is found among them by halving and the order of
@@ -366,6 +377,9 @@ fn parameters(
         }
         if text[at] == b';' {
             continue;
+        }
+        if refuse {
+            return Err((Kind::Parameter, at));
         }
         let name_start = at;
         while at < text.len() && is_token_octet(text[at]) {
@@ -456,7 +470,7 @@ mod tests {
         }
         assert!(text.len() <= 8192);
         COMPARISONS.with(|count| count.set(0));
-        let scanned = scan(text.as_bytes()).unwrap();
+        let scanned = scan(text.as_bytes(), false).unwrap();
         assert_eq!(scanned.params.len(), 1300);
         let comparisons = COMPARISONS.with(Cell::get);
         // Each of 1,300 names is compared at most 11 times, and 1,300 times 11 is 14,300. A walk

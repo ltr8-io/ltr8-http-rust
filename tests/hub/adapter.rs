@@ -183,6 +183,7 @@ fn reason_name(reason: Reason) -> &'static str {
         Reason::SubtypeCharacter => "SUBTYPE_CHARACTER",
         Reason::TrailingWhitespace => "TRAILING_WHITESPACE",
         Reason::Separator => "SEPARATOR",
+        Reason::Parameter => "PARAMETER",
         Reason::ParameterName => "PARAMETER_NAME",
         Reason::UnclosedQuote => "UNCLOSED_QUOTE",
         Reason::QuotedPair => "QUOTED_PAIR",
@@ -233,7 +234,6 @@ fn constraint_name(constraint: Constraint) -> &'static str {
     match constraint {
         Constraint::MinLength => "min_length",
         Constraint::MaxLength => "max_length",
-        Constraint::AllowParameters => "allow_parameters",
         Constraint::Types => "types",
         Constraint::Suffixes => "suffixes",
         _ => "a constraint this adapter does not know",
@@ -316,7 +316,7 @@ fn made<F>(built: Result<F, BuildError>) -> Made<F> {
 struct Opts {
     min_length: Option<u64>,
     max_length: Option<u64>,
-    allow_parameters: Option<bool>,
+    refuse_parameters: Option<bool>,
     types: Option<Vec<String>>,
     suffixes: Option<Vec<String>>,
 }
@@ -350,8 +350,8 @@ fn opts(options: Option<&Options>) -> Option<Opts> {
         match name.as_str() {
             "min_length" => out.min_length = count()?,
             "max_length" => out.max_length = count()?,
-            "allow_parameters" => {
-                out.allow_parameters = Some(
+            "refuse_parameters" => {
+                out.refuse_parameters = Some(
                     value
                         .as_bool()
                         .unwrap_or_else(|| panic!("{name} is {value}, no boolean")),
@@ -386,8 +386,8 @@ fn make_media_type(options: Option<&Options>) -> Made<MediaTypeFormat<'static>> 
     if let Some(n) = o.max_length {
         b = b.max_length(n);
     }
-    if let Some(allow) = o.allow_parameters {
-        b = b.allow_parameters(allow);
+    if let Some(refuse) = o.refuse_parameters {
+        b = b.refuse_parameters(refuse);
     }
     if let Some(names) = &o.types {
         b = b.types(leaked(names));
@@ -685,7 +685,7 @@ fn array_shape(value: &Json) -> bool {
 
 const LENGTHS: [(&str, Shape); 2] = [("min_length", integer_shape), ("max_length", integer_shape)];
 
-const MEDIA_TYPE_REASONS: [(&str, bool); 14] = [
+const MEDIA_TYPE_REASONS: [(&str, bool); 15] = [
     ("NO_SLASH", false),
     ("MEDIA_RANGE", true),
     ("TYPE_LENGTH", true),
@@ -694,6 +694,7 @@ const MEDIA_TYPE_REASONS: [(&str, bool); 14] = [
     ("SUBTYPE_CHARACTER", true),
     ("TRAILING_WHITESPACE", true),
     ("SEPARATOR", true),
+    ("PARAMETER", true),
     ("PARAMETER_NAME", true),
     ("UNCLOSED_QUOTE", true),
     ("QUOTED_PAIR", true),
@@ -759,20 +760,14 @@ fn media_type() -> Box<dyn Asks> {
     let options = [
         ("min_length", integer_shape as Shape),
         ("max_length", integer_shape),
-        ("allow_parameters", boolean_shape),
+        ("refuse_parameters", boolean_shape),
         ("types", names_shape),
         ("suffixes", names_shape),
     ];
     let mut l = text_listing(
         &options,
         &MEDIA_TYPE_REASONS,
-        &[
-            "min_length",
-            "max_length",
-            "allow_parameters",
-            "types",
-            "suffixes",
-        ],
+        &["min_length", "max_length", "types", "suffixes"],
     );
     l.value = Some(object_shape);
     l.writes = true;
@@ -790,7 +785,7 @@ fn media_type() -> Box<dyn Asks> {
         let mut b = MediaTypeFormat::builder()
             .min_length(f.min_length())
             .max_length(f.max_length())
-            .allow_parameters(f.allow_parameters());
+            .refuse_parameters(f.refuse_parameters());
         if let Some(names) = f.types() {
             b = b.types(names);
         }
@@ -853,7 +848,7 @@ fn media_type() -> Box<dyn Asks> {
         "builder",
         "min_length",
         "max_length",
-        "allow_parameters",
+        "refuse_parameters",
         "types",
         "suffixes",
     ]);

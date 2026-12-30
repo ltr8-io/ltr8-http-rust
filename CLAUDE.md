@@ -217,17 +217,25 @@ Each is easy to break silently; the test that holds it is named.
   option given as its default makes `STANDARD` (`an_option_given_twice_keeps_the_second`). The
   accessors answer the options in force, so a format built again from them is equal to it
   (`a_format_built_again_from_its_accessors_is_equal_to_it`).
-- **The options on the media type are judged in the order `allow_parameters`, `types`,
-  `suffixes`**, after the text is read, and a write judges the length of the canonical text first
-  and then them, with the places of its type and subtype in the text it would have appended
+- **`refuse_parameters` changes what the grammar reads**: under `true` the first parameter is
+  refused for `Reason::Parameter` at its first character, after the `;` and the spaces and tabs
+  that follow it, before any fault of its own and after every fault before it, and an empty
+  parameter is none
+  (`refuse_parameters_admits_a_media_type_with_no_parameter_and_refuses_one_where_it_begins`, the
+  suite's `options.parameter` and `options.syntax-first`, and
+  `options_are_judged_as_a_second_reading_judges_them`). Under it no list of parameters is made
+  (`a_judgement_under_refuse_parameters_makes_no_list`).
+- **The options on the media type are judged in the order `types`, `suffixes`**, after the text is
+  read, and a write judges the length of the canonical text first, then a parameter under
+  `refuse_parameters`, refused for `Parameter` with no index, and then them, with the places of
+  its type and subtype in the text it would have appended
   (`the_options_on_the_media_type_are_judged_in_their_order`,
   `a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type`, the suite's
   cases of an option on the value, whose value the reader writes again under them (`tests/hub`), and
   `options_are_judged_as_a_second_reading_judges_them`).
   `types` and `suffixes` compare without ASCII case, and a suffix ends a subtype after a `+` alone
-  (`types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_plus`,
-  `allow_parameters_false_admits_a_media_type_with_no_parameter`). A list is a set, and a caller's
-  list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_format`).
+  (`types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_plus`). A list is a
+  set, and a caller's list is as it was (`a_list_a_caller_holds_is_unchanged_by_a_format`).
 - **The faults are met in the order of the contract**: the `/`, a media range, the type by length
   and then characters, the subtype the same, then each parameter wholly before the next, its value
   before its name is found to repeat, which is before whatever follows the value (the suite's

@@ -19,15 +19,27 @@ Removed:
   `MediaTypeFormat::STANDARD`.
 - `MediaTypeParserError::Constraint { constraint, bound }`, which is now `Length` for a length and
   `Constraint` with the places of the type and the subtype for every other option.
+- The option `allow_parameters`, `true` where unset, and `Constraint::AllowParameters`, its
+  refusal, with no alias. In its place is `refuse_parameters`, below. A caller that set
+  `allow_parameters(false)` sets `refuse_parameters(true)`, and one that matched
+  `Constraint::AllowParameters` matches `MediaTypeParserError::Syntax` with
+  `Reason::Parameter`. ltr8-io/ltr8-http#56.
 
 Added:
 
 - `MediaTypeFormat`, `Copy` and `const`: `STANDARD`, the format of no option, which `Default`
   answers too, and `builder()`, a `MediaTypeFormatBuilder` with `min_length`, `max_length`,
-  `allow_parameters`, `types` and `suffixes`, whose `build()` answers a `BuildError` for options
-  that admit nothing. `min_length()`, `max_length()`, `allow_parameters()`, `types()` and
+  `refuse_parameters`, `types` and `suffixes`, whose `build()` answers a `BuildError` for options
+  that admit nothing. `min_length()`, `max_length()`, `refuse_parameters()`, `types()` and
   `suffixes()` answer the options in force, the defaults included, and two formats are equal where
   those are.
+- `refuse_parameters(bool)`, `false` where unset, and `Reason::Parameter`. Under `true` a media
+  type with a parameter is no text of the format: a read refuses it as a `Syntax` for `Parameter`
+  at the parameter's first character, after the `;` and the spaces and tabs that follow it,
+  judged at the first parameter and before any fault of its own, and a write of a media type with
+  a parameter refuses it for `Parameter` with no index, after the length and before `types` and
+  `suffixes`. An empty parameter is none, so `text/plain;` and `text/plain; ;` are read. Only the
+  media type takes the option. ltr8-io/ltr8-http#56.
 - The reads `read`, `read_str`, the text as given and borrowed, and `read_value`, which hands a
   caller's function the text as given, the index of its `/` and the index where its subtype ends;
   `try_read`, `try_read_str` and `try_read_value`, which answer `None` and make no error; and
@@ -41,8 +53,8 @@ Added:
   length the format refuses is refused for it, whatever its parts.
 - `MediaTypeParserError::Length { constraint, count, bound }`: which bound, the length counted in
   code points, and the bound.
-- `MediaTypeParserError::Constraint { constraint, slash, subtype_end }`: the option on the media
-  type broken, the index of the `/` and the index where the subtype ends.
+- `MediaTypeParserError::Constraint { constraint, slash, subtype_end }`: `types` or `suffixes`
+  broken, the index of the `/` and the index where the subtype ends.
 - `field`, a module of RFC 9110 section 5's field grammar, as functions of a `str` or octets, an
   index in bytes: `is_tchar`, `is_ows_char`, `is_token`, `is_field_name`, `token_end`,
   `token_start`, `ows_end` and `ows_start`; `read_quoted_string`, a `Cow<str>` of the value quoted,

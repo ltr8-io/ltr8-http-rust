@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A format limits what it reads. Here only JSON, with no parameter, in 64 code points at most.
     static JSON: MediaTypeFormat = match MediaTypeFormat::builder()
         .max_length(64)
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .suffixes(&["json"])
         .build()
     {
@@ -84,6 +84,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(
         JSON.read("application/xml"),
         Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. })
+    ));
+    // A parameter is no part of its text, refused where it begins.
+    assert!(matches!(
+        JSON.read("application/json; charset=utf-8"),
+        Err(MediaTypeParserError::Syntax { reason: Reason::Parameter, index: Some(18), .. })
     ));
     // A write is held to the same options.
     let xml: MediaType = "application/xml".parse()?;
@@ -96,12 +101,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A `MediaTypeFormat` is one immutable value that reads a text and writes a media type, under the
 same options. `MediaTypeFormat::STANDARD` is the format of no option, which `Default` answers too;
-`MediaTypeFormat::builder()` makes another, with `min_length`, `max_length`, `allow_parameters`,
+`MediaTypeFormat::builder()` makes another, with `min_length`, `max_length`, `refuse_parameters`,
 `types` and `suffixes`, and `build()` refuses options that admit nothing with a `BuildError`. A
 format is `Copy`, `Send` and `Sync`, holds nothing of what it read, and is built in a `const`. Its
-accessors, `min_length()`, `max_length()`, `allow_parameters()`, `types()` and `suffixes()`, answer
-the options in force, the defaults included, so a format built again from them is equal to the
-first.
+accessors, `min_length()`, `max_length()`, `refuse_parameters()`, `types()` and `suffixes()`,
+answer the options in force, the defaults included, so a format built again from them is equal to
+the first.
 
 | Method | Answers |
 |---|---|
@@ -126,21 +131,21 @@ function is called once, after the whole text is judged, and never for a text re
 the index of the `/`, and `subtype_end` the index where the subtype ends, at a `;`, a space, a tab
 or the end.
 
-**What a write writes.** `write` appends the canonical text that `Display` writes, and the
-format's read of it answers an equal media type. A write is held to the format's options: the
-length of the canonical text first, and then `allow_parameters`, `types` and `suffixes`, as a read
-judges them; a refusal by one of those three is a `Constraint` whose `slash` and `subtype_end` are
-in the text the write would have appended. That is the one place the read and the write part: a
-length judges the spelling, and the canonical text may be shorter than the text read, so a text
-read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points, is written
-`a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
-`read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where the
-text is of a length the format admits, and either it holds a `/` and `slash` is not its first `/`
-or `subtype_end` is not the first `;`, space or tab after it, or the text's end; or it holds no
-`/` and either is not its length. A text of a length the format refuses is refused for it,
-whatever its parts. Such parts are a fault of the caller's and no refusal, and
-`is_writable_parts` answers `false` for them. `Display` and `to_string()` are held to no
-bound.
+**What a write writes.** `write` appends the canonical text that `Display` writes, and the format's
+read of it answers an equal media type. A write is held to the format's options: the length of the
+canonical text first, then a parameter under `refuse_parameters`, refused as a `Syntax` for
+`Parameter` with no index, as the read of that text would refuse it, and then `types` and
+`suffixes`, as a read judges them; a refusal by one of those two is a `Constraint` whose `slash` and
+`subtype_end` are in the text the write would have appended. That is the one place the read and the
+write part: a length judges the spelling, and the canonical text may be shorter than the text read,
+so a text read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points, is
+written `a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
+`read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where the text
+is of a length the format admits, and either it holds a `/` and `slash` is not its first `/` or
+`subtype_end` is not the first `;`, space or tab after it, or the text's end; or it holds no `/` and
+either is not its length. A text of a length the format refuses is refused for it, whatever its
+parts. Such parts are a fault of the caller's and no refusal, and `is_writable_parts` answers
+`false` for them. `Display` and `to_string()` are held to no bound.
 
 **A caller's own error.** Every read and write answers the library's `MediaTypeParserError`, which
 holds nothing of the input. A caller that wants its own makes it at the call, where it holds the
@@ -436,13 +441,13 @@ ranges a caller holds.
 | Item | What it is |
 |---|---|
 | `MediaTypeFormat` | The format: `STANDARD`, `builder()`, the accessors, and the reads and writes above. `Copy`, `Eq`, `Hash`, `Debug`, `Default` |
-| `MediaTypeFormatBuilder` | `min_length(n)`, `max_length(n)`, each a `u64`, `allow_parameters(bool)`, `types(&names)`, `suffixes(&names)`, then `build()`, a `Result` |
+| `MediaTypeFormatBuilder` | `min_length(n)`, `max_length(n)`, each a `u64`, `refuse_parameters(bool)`, `types(&names)`, `suffixes(&names)`, then `build()`, a `Result` |
 | `Sink` | What a write appends to: `String` and `Vec<u8>`, and no other, the trait sealed |
 | `MediaType` | A media type, made only by a read. `type_()`, `subtype()`, `suffix()`, `parameters()`, `parameter(name)`, `Clone`, `Display`, `Eq`, `Hash`, and `FromStr`, the read of `STANDARD` |
 | `Parameters` | The iterator that `parameters()` gives |
 | `MediaTypeParserError` | `Syntax { reason, index }`, `Length { constraint, count, bound }` or `Constraint { constraint, slash, subtype_end }` |
 | `Reason` | Why a text is no media type |
-| `Constraint` | Which option a text or a media type breaks: `MinLength` and `MaxLength` in a `Length`, the others in a `Constraint` |
+| `Constraint` | Which option a text or a media type breaks: `MinLength` and `MaxLength` in a `Length`, `Types` and `Suffixes` in a `Constraint` |
 | `BuildError` | Options that make no format, with a message that says why |
 | `is_media_type_name(text)` | Whether a text is RFC 6838 section 4.2's `restricted-name` |
 | `AcceptFormat` | The format of `Accept`: `STANDARD`, `builder()`, `min_length()`, `max_length()`, and the reads and writes above. `Copy`, `Eq`, `Hash`, `Debug`, `Default` |
@@ -518,9 +523,12 @@ more than the RFCs do, such as `char::is_alphanumeric`, which takes letters of e
 A refusal is a `MediaTypeParserError`, with a reason and an index of bytes, or a constraint. The
 first fault in this order is the one given: the `/`, a media range, the type by its length and then
 its characters, the subtype the same way, then the parameters from the left, each wholly before the
-next. A name that repeats an earlier one is found after its own value and before whatever follows
-it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` for
-`DuplicateParameter`. So `te xt/*` is refused for its range at 6, and not for its type at 2.
+next. Under `refuse_parameters` the first parameter is refused at its first character, before any
+fault of its own, so `text/html;a` is refused for `Parameter` at 10 and not for `ParameterName` at
+11; an empty parameter is none, so `text/html;` and `text/html; ;` are read. A name that repeats an
+earlier one is found after its own value and before whatever follows it, so `text/plain;a=1;a=` is
+refused for `NoValue` and `text/plain;a=1;a=2 ` for `DuplicateParameter`. So `te xt/*` is refused
+for its range at 6, and not for its type at 2.
 
 | Reason | What is wrong | Index |
 |---|---|---|
@@ -532,6 +540,7 @@ it, so `text/plain;a=1;a=` is refused for `NoValue` and `text/plain;a=1;a=2 ` fo
 | `SubtypeCharacter` | a character a subtype may not hold where it stands | that character |
 | `TrailingWhitespace` | spaces or tabs end the text after no `;` | the first of them |
 | `Separator` | a character other than `;` where a `;` or the end belongs | that character |
+| `Parameter` | under `refuse_parameters`, a parameter: after a `;` and the spaces and tabs that follow it, a character other than `;` | that character; none of a write of a media type |
 | `ParameterName` | a parameter that is not a name and a `=` | the byte after the name |
 | `UnclosedQuote` | a quoted value with no closing `"` | the opening `"` |
 | `QuotedPair` | a `\` not followed by a tab, a space or visible ASCII | the `\` |
@@ -548,7 +557,7 @@ refused for its character, and 127 letters and 0xBF are 128 code points.
 
 **A refusal of a length carries its count and its bound.** `Length { constraint, count, bound }`:
 the `count` is the text's code points, and the `bound` the figure the length was held to, the
-default 1,024 where `max_length` is not set. A refusal by `allow_parameters`, `types` or `suffixes`
+default 1,024 where `max_length` is not set. A refusal by `types` or `suffixes`
 is `Constraint { constraint, slash, subtype_end }`: the index of the `/` and of the subtype's end,
 so that a caller finds the type and the subtype in its own text. Each is a figure, and nothing of
 the text. `MediaTypeParserError` is the base of the three kinds, as the enum of every refusal of a
@@ -576,7 +585,7 @@ text of a length the options refuse is refused for that, whatever else is wrong 
 |---|---|---|
 | `min_length` | a text of at least this many code points, 0 or more | any length |
 | `max_length` | a text of at most this many code points, 1 to 8,192 | 1,024 |
-| `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
+| `refuse_parameters` | where `true`, a media type with no parameter (`text/plain;` has none), a parameter refused as the text's syntax, for `Parameter` | `false` |
 | `types` | a type that is one of the names, without regard to ASCII case | any type |
 | `suffixes` | a subtype that is one of the names or ends in `+` and one of them | any subtype |
 
@@ -669,7 +678,9 @@ fewer of the `;` after the subtype's end and a quarter of the octets after it. I
 where the length is admitted, a `/` is found, the type and the subtype are names, and after the
 subtype's end there are a `;` and at least four octets, whether a parameter stands there or not and
 whether the text is refused or not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`,
-`a/b;c` and `a b;c=d` do not. Of any other text it allocates nothing. The calls that judge a text
+`a/b;c` and `a b;c=d` do not. Under `refuse_parameters` no parameter is kept, and no list is made
+(`a_judgement_under_refuse_parameters_makes_no_list`). Of any other text it allocates nothing. The
+calls that judge a text
 are `is_valid`, `read_str`, `try_read_str`, `read_value`, `try_read_value`, `try_read`, `read`,
 `write_str`, `write_parts`, `is_writable_str` and `is_writable_parts`; a read that answers a media
 type makes its two allocations beside them. A write of a value and a check of one allocate nothing,

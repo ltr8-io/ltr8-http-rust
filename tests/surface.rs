@@ -208,7 +208,7 @@ fn a_format_and_a_builder_can_be_constants() {
     static EVERY: MediaTypeFormat<'static> = match MediaTypeFormat::builder()
         .min_length(3)
         .max_length(100)
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .types(&["text", "image"])
         .suffixes(&["json"])
         .build()

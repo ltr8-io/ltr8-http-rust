@@ -24,18 +24,20 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// |---|---|---|
 /// | `min_length` | a text of at least this many code points, 0 or more | 0 |
 /// | `max_length` | a text of at most this many code points, 1 to 8,192 | 1,024 |
-/// | `allow_parameters` | where `false`, a media type with no parameter (`text/plain;` has none) | `true` |
+/// | `refuse_parameters` | where `true`, a media type with no parameter (`text/plain;` has none) | `false` |
 /// | `types` | a type that is one of the names, compared without ASCII case | any type |
 /// | `suffixes` | a subtype that is one of the names or ends in `+` and one of them, compared without ASCII case | any subtype |
 ///
 /// The length is the code points of the text as it is written, each ill-formed subpart of UTF-8
 /// one, its whitespace and its quoting with it, and is judged before the text is read: a text of a
 /// length the options refuse is refused for that, whatever else is wrong with it, as a
-/// [`MediaTypeParserError::Length`]. The options on the media type are judged once the text is
-/// one, in the order of the table, and the first that is broken is named, as a
-/// [`MediaTypeParserError::Constraint`]. A list is a set, so a name given twice, in one case or in
-/// two, admits what it would once. A write is held to the same options, by the canonical text it
-/// would append.
+/// [`MediaTypeParserError::Length`]. `refuse_parameters` changes what the grammar reads: under
+/// `true` a parameter is no part of the text, refused as a [`MediaTypeParserError::Syntax`] for
+/// [`Reason::Parameter`] at its first character, in the order of [`Reason`]. `types` and
+/// `suffixes` are judged once the text is one, in the order of the table, and the first that is
+/// broken is named, as a [`MediaTypeParserError::Constraint`]. A list is a set, so a name given
+/// twice, in one case or in two, admits what it would once. A write is held to the same options,
+/// by the canonical text it would append.
 ///
 /// A format borrows its lists, so it is `Copy`, `Send` and `Sync`, holds nothing of what it read,
 /// and has `const` construction, so a `static` holds one that is made of lists that are constants.
@@ -50,9 +52,10 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// quarter of the octets after it. It makes them exactly where the length is admitted, a `/` is
 /// found, the type and the subtype are names, and after the subtype's end there are a `;` and at
 /// least four octets, whether a parameter stands there or not and whether the text is refused or
-/// not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`, `a/b;c` and `a b;c=d` do not. Of
-/// any other text it allocates nothing. A text makes lists of at most 6,996 bytes at a
-/// `max_length` of 1,024, and 56,148 at 8,192.
+/// not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`, `a/b;c` and `a b;c=d` do not.
+/// Under `refuse_parameters` no parameter is kept, and no list is made. Of any other text it
+/// allocates nothing. A text makes lists of at most 6,996 bytes at a `max_length` of 1,024, and
+/// 56,148 at 8,192.
 ///
 /// The calls that judge a text are [`is_valid`](Self::is_valid), [`read_str`](Self::read_str),
 /// [`try_read_str`](Self::try_read_str), [`read_value`](Self::read_value),
@@ -63,10 +66,10 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// check of one allocate nothing, but what the sink grows by.
 ///
 /// ```
-/// use ltr8_http::{Constraint, MediaTypeFormat, MediaTypeParserError};
+/// use ltr8_http::{Constraint, MediaTypeFormat, MediaTypeParserError, Reason};
 ///
 /// static JSON_ONLY: MediaTypeFormat = match MediaTypeFormat::builder()
-///     .allow_parameters(false)
+///     .refuse_parameters(true)
 ///     .suffixes(&["json"])
 ///     .build()
 /// {
@@ -79,6 +82,10 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 ///     JSON_ONLY.read("application/xml"),
 ///     Err(MediaTypeParserError::Constraint { constraint: Constraint::Suffixes, .. }),
 /// ));
+/// assert!(matches!(
+///     JSON_ONLY.read("application/json; charset=utf-8"),
+///     Err(MediaTypeParserError::Syntax { reason: Reason::Parameter, index: Some(18), .. }),
+/// ));
 /// ```
 ///
 /// A format is made by its builder alone, which refuses options that admit nothing, so its fields
@@ -88,7 +95,7 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// let _ = ltr8_http::MediaTypeFormat {
 ///     min_length: 9,
 ///     max_length: 1,
-///     allow_parameters: true,
+///     refuse_parameters: false,
 ///     types: None,
 ///     suffixes: None,
 /// };
@@ -97,7 +104,7 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 pub struct MediaTypeFormat<'a> {
     min_length: u64,
     max_length: u64,
-    allow_parameters: bool,
+    refuse_parameters: bool,
     types: Option<&'a [&'a str]>,
     suffixes: Option<&'a [&'a str]>,
 }
@@ -109,7 +116,7 @@ pub struct MediaTypeFormat<'a> {
 pub struct MediaTypeFormatBuilder<'a> {
     min_length: Option<u64>,
     max_length: Option<u64>,
-    allow_parameters: Option<bool>,
+    refuse_parameters: bool,
     types: Option<&'a [&'a str]>,
     suffixes: Option<&'a [&'a str]>,
 }
@@ -129,7 +136,7 @@ impl MediaTypeFormat<'static> {
     pub const STANDARD: Self = Self {
         min_length: 0,
         max_length: MAX_LENGTH,
-        allow_parameters: true,
+        refuse_parameters: false,
         types: None,
         suffixes: None,
     };
@@ -141,7 +148,7 @@ impl<'a> MediaTypeFormat<'a> {
         MediaTypeFormatBuilder {
             min_length: None,
             max_length: None,
-            allow_parameters: None,
+            refuse_parameters: false,
             types: None,
             suffixes: None,
         }
@@ -159,10 +166,10 @@ impl<'a> MediaTypeFormat<'a> {
         self.max_length
     }
 
-    /// Whether a media type with a parameter is admitted: `true` unless `false` was given.
+    /// Whether a media type with a parameter is refused: `false` unless `true` was given.
     #[must_use]
-    pub const fn allow_parameters(&self) -> bool {
-        self.allow_parameters
+    pub const fn refuse_parameters(&self) -> bool {
+        self.refuse_parameters
     }
 
     /// The names a type is one of, as given, or `None` where any type is admitted.
@@ -186,11 +193,11 @@ impl<'a> MediaTypeFormat<'a> {
     ///
     /// # Errors
     ///
-    /// The text is of a length that the options refuse, or it is no media type, or it is one that
-    /// the options refuse. The length is judged first, then the text in the order of [`Reason`],
-    /// then the options on the media type. A refusal for the length counts the whole text for its
-    /// `count`, where the quiet forms and the checks count no further than one code point past the
-    /// bound. It allocates as [What a judgement of a text
+    /// The text is of a length that the options refuse, or it is no media type, a parameter under
+    /// `refuse_parameters` among them, or it is one that the options refuse. The length is judged
+    /// first, then the text in the order of [`Reason`], then `types` and `suffixes`. A refusal for
+    /// the length counts the whole text for its `count`, where the quiet forms and the checks count
+    /// no further than one code point past the bound. It allocates as [What a judgement of a text
     /// allocates](MediaTypeFormat#what-a-judgement-of-a-text-allocates) says.
     pub fn read<T: AsRef<[u8]> + ?Sized>(
         &self,
@@ -300,10 +307,11 @@ impl<'a> MediaTypeFormat<'a> {
     ///
     /// # Errors
     ///
-    /// The canonical text is of a length the options refuse, a
-    /// [`MediaTypeParserError::Length`], or the media type is one that `allow_parameters`, `types`
-    /// or `suffixes` refuse, a [`MediaTypeParserError::Constraint`] whose places are in the text
-    /// the write would have appended. Nothing is appended.
+    /// The canonical text is of a length the options refuse, a [`MediaTypeParserError::Length`];
+    /// or the media type has a parameter under `refuse_parameters`, a
+    /// [`MediaTypeParserError::Syntax`] for [`Reason::Parameter`] with no index; or it is one that
+    /// `types` or `suffixes` refuse, a [`MediaTypeParserError::Constraint`] whose places are in the
+    /// text the write would have appended. They are judged in that order. Nothing is appended.
     pub fn write<S: Sink>(
         &self,
         sink: &mut S,
@@ -414,17 +422,13 @@ impl<'a> MediaTypeFormat<'a> {
         Ok(())
     }
 
-    /// Reads a text of a length the options admit, then judges the options on the media type.
+    /// Reads a text of a length the options admit, then judges `types` and `suffixes`.
     fn grammar(&self, text: &[u8]) -> Result<Scanned, Fault> {
-        let scanned = read::scan(text).map_err(|(kind, index)| {
+        let scanned = read::scan(text, self.refuse_parameters).map_err(|(kind, index)| {
             let (reason, index) = kind.media_type(index);
             Fault::Syntax(reason, index)
         })?;
-        match self.broken(
-            scanned.type_(text),
-            scanned.subtype(text),
-            scanned.params.len(),
-        ) {
+        match self.broken(scanned.type_(text), scanned.subtype(text)) {
             Some(constraint) => Err(Fault::Option(
                 constraint,
                 scanned.slash,
@@ -458,7 +462,8 @@ impl<'a> MediaTypeFormat<'a> {
     }
 
     /// Judges a media type to be written: the length of its canonical text, `min_length` first,
-    /// then the options on it.
+    /// then a parameter under `refuse_parameters`, as the read of that text would, then `types`
+    /// and `suffixes`.
     fn writable(&self, media_type: &MediaType) -> Result<(), MediaTypeParserError> {
         let count = u64::try_from(media_type.written_length()).unwrap_or(u64::MAX);
         let (constraint, bound) = if count < self.min_length {
@@ -467,10 +472,17 @@ impl<'a> MediaTypeFormat<'a> {
             (Constraint::MaxLength, self.max_length)
         } else {
             let (parameters, slash, subtype_end) = media_type.parts();
+            // The read of the text gives an index, and a write of a value has no text to point
+            // into.
+            if self.refuse_parameters && parameters > 0 {
+                return Err(MediaTypeParserError::Syntax {
+                    reason: Reason::Parameter,
+                    index: None,
+                });
+            }
             let broken = self.broken(
                 media_type.type_().as_bytes(),
                 media_type.subtype().as_bytes(),
-                parameters,
             );
             return match broken {
                 Some(constraint) => Err(MediaTypeParserError::Constraint {
@@ -488,12 +500,9 @@ impl<'a> MediaTypeFormat<'a> {
         })
     }
 
-    /// The first of `allow_parameters`, `types` and `suffixes` that the parts break. The type and
-    /// the subtype are ASCII and may be in any case.
-    fn broken(&self, type_: &[u8], subtype: &[u8], parameters: usize) -> Option<Constraint> {
-        if !self.allow_parameters && parameters > 0 {
-            return Some(Constraint::AllowParameters);
-        }
+    /// The first of `types` and `suffixes` that the parts break. The type and the subtype are ASCII
+    /// and may be in any case.
+    fn broken(&self, type_: &[u8], subtype: &[u8]) -> Option<Constraint> {
         if let Some(types) = self.types {
             if !types
                 .iter()
@@ -572,9 +581,10 @@ impl<'a> MediaTypeFormatBuilder<'a> {
         self
     }
 
-    /// Where `false`, admits a media type with no parameter alone.
-    pub const fn allow_parameters(mut self, allow: bool) -> Self {
-        self.allow_parameters = Some(allow);
+    /// Where `true`, admits a media type with no parameter alone, and refuses a parameter as the
+    /// text's syntax, for [`Reason::Parameter`].
+    pub const fn refuse_parameters(mut self, refuse: bool) -> Self {
+        self.refuse_parameters = refuse;
         self
     }
 
@@ -652,14 +662,10 @@ impl<'a> MediaTypeFormatBuilder<'a> {
                 at += 1;
             }
         }
-        let allow_parameters = match self.allow_parameters {
-            Some(allow) => allow,
-            None => true,
-        };
         Ok(MediaTypeFormat {
             min_length,
             max_length,
-            allow_parameters,
+            refuse_parameters: self.refuse_parameters,
             types: self.types,
             suffixes: self.suffixes,
         })
@@ -730,7 +736,7 @@ mod tests {
     fn the_parts_are_where_a_read_hands_them() {
         for text in ["a/b", "a/b;c=d", "a/b c", "a/b\t;", "ab", "", "a/b/c;d=/"] {
             let octets = text.as_bytes();
-            let (slash, end) = match read::scan(octets) {
+            let (slash, end) = match read::scan(octets, false) {
                 Ok(scanned) => (scanned.slash, scanned.subtype_end),
                 Err(_) => {
                     let slash = text.find('/').unwrap_or(text.len());

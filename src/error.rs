@@ -33,6 +33,11 @@ pub enum Reason {
     /// A character other than `;` where a `;` or the end of the text belongs. The index is that
     /// character.
     Separator,
+    /// A parameter, where the format's `refuse_parameters` is `true`: after a `;` and the spaces
+    /// and tabs that follow it, a character other than `;`. It is judged at the first parameter,
+    /// before any fault of the parameter's own. The index is that character's first byte. A write
+    /// of a media type with a parameter gives it with no index.
+    Parameter,
     /// A parameter that is not a name followed by `=`. The index is the first byte after the
     /// name's characters, or the length of the text where it ends there.
     ParameterName,
@@ -64,8 +69,6 @@ pub enum Constraint {
     MinLength,
     /// The text is longer than `max_length`, which is 1,024 where it is not set.
     MaxLength,
-    /// The media type has a parameter where `allow_parameters` is `false`.
-    AllowParameters,
     /// The type is not one of `types`.
     Types,
     /// The subtype is none of `suffixes` and ends in no `+` and one of them.
@@ -108,13 +111,15 @@ pub enum MediaTypeParserError {
     ///
     /// A read gives it, and a write of a text ([`write_str`](crate::MediaTypeFormat::write_str),
     /// [`write_parts`](crate::MediaTypeFormat::write_parts)), which judges the text as a read does.
-    /// A write of a media type never gives it.
+    /// A write of a media type gives it only for [`Reason::Parameter`], with no index, as the read
+    /// of its text under `refuse_parameters` would refuse it.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: Reason,
         /// Where, in bytes from the start of the text given, which stands before a character.
-        /// Only [`Reason::NoSlash`] has none.
+        /// [`Reason::NoSlash`] has none, and neither has [`Reason::Parameter`] of a write of a
+        /// media type.
         index: Option<usize>,
     },
     /// The text read, or the text a write would append, is of a length that the format's options
@@ -130,8 +135,7 @@ pub enum MediaTypeParserError {
         bound: u64,
     },
     /// The text is a media type that the format's options refuse, or the media type a write was
-    /// given is one: [`Constraint::AllowParameters`], [`Constraint::Types`] or
-    /// [`Constraint::Suffixes`].
+    /// given is one: [`Constraint::Types`] or [`Constraint::Suffixes`].
     #[non_exhaustive]
     Constraint {
         /// The option that is broken.
@@ -161,6 +165,7 @@ impl fmt::Display for MediaTypeParserError {
                         "whitespace that ends the text after no semicolon"
                     }
                     Reason::Separator => "a character where a semicolon or the end belongs",
+                    Reason::Parameter => "a parameter, which refuse_parameters refuses",
                     Reason::ParameterName => "a parameter that is not a name and an equals sign",
                     Reason::UnclosedQuote => "a quoted value that is not closed",
                     Reason::QuotedPair => {
@@ -192,9 +197,6 @@ impl fmt::Display for MediaTypeParserError {
                 ),
             },
             Self::Constraint { constraint, .. } => f.write_str(match constraint {
-                Constraint::AllowParameters => {
-                    "the media type has a parameter, which allow_parameters refuses"
-                }
                 Constraint::Types => "the type is none of the types",
                 _ => "the subtype has no suffix that is one of the suffixes",
             }),

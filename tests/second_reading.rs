@@ -711,8 +711,9 @@ fn a_name_is_what_a_type_is() {
     }
 }
 
-/// Options, judged by a second reading of the contract: length first, then the media type's own
-/// options in the order listed, each by a comparison that is written another way.
+/// Options, judged by a second reading of the contract: length first, then the text, a parameter
+/// under `refuse_parameters` at its first character unless a fault stands before it, then the
+/// media type's own options in the order listed, each by a comparison that is written another way.
 #[test]
 fn options_are_judged_as_a_second_reading_judges_them() {
     let names: &[&str] = &[
@@ -745,6 +746,13 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         b"text",
         b"*/*",
         b"text/plain;a=b;A=c",
+        b"text/plain; ;a",
+        b"text/plain ;=",
+        b"text/plain;\t\"a\"",
+        b"text/plain;a=\"b",
+        b"text/plain x;a=b",
+        b"*/plain;a=b",
+        b"text/plain;a=b ",
     ];
     let mut random = Random(7);
     let mut asked = 0;
@@ -756,7 +764,7 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         };
         let types = (random.below(2) == 0).then(|| list(&mut random));
         let suffixes = (random.below(2) == 0).then(|| list(&mut random));
-        let allow = [None, Some(true), Some(false)][random.below(3)];
+        let refuse = [None, Some(true), Some(false)][random.below(3)];
         let min = (random.below(3) == 0).then(|| random.below(20));
         let max = (random.below(3) == 0).then(|| 1 + random.below(30));
         let mut builder = MediaTypeFormat::builder();
@@ -766,8 +774,8 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         if let Some(max) = max {
             builder = builder.max_length(max as u64);
         }
-        if let Some(allow) = allow {
-            builder = builder.allow_parameters(allow);
+        if let Some(refuse) = refuse {
+            builder = builder.refuse_parameters(refuse);
         }
         if let Some(types) = &types {
             builder = builder.types(types);
@@ -794,7 +802,14 @@ fn options_are_judged_as_a_second_reading_judges_them() {
         };
         for text in texts {
             asked += 1;
-            let wanted = judged(text, min, max, allow, types.as_deref(), suffixes.as_deref());
+            let wanted = judged(
+                text,
+                min,
+                max,
+                refuse,
+                types.as_deref(),
+                suffixes.as_deref(),
+            );
             let answer = format.read(text);
             match (&answer, &wanted) {
                 (Ok(_), Ok(())) => {}
@@ -816,18 +831,20 @@ fn options_are_judged_as_a_second_reading_judges_them() {
             }
             assert_eq!(format.is_valid(text), wanted.is_ok());
             if let Ok(media_type) = MediaTypeFormat::builder().build().unwrap().read(text) {
-                // A write judges the canonical text it would append, by its length and then the
-                // options on the media type, as a read of that text would.
+                // A write judges the canonical text it would append, by its length, a parameter
+                // and then the options on the media type, as a read of that text would, but that
+                // a parameter is refused with no index.
                 let canonical = media_type.to_string();
                 let by_value = match judged(
                     canonical.as_bytes(),
                     min,
                     max,
-                    allow,
+                    refuse,
                     types.as_deref(),
                     suffixes.as_deref(),
                 ) {
-                    Err(Err(constraint)) => Some(constraint),
+                    Err(Err(constraint)) => Some(Err(constraint)),
+                    Err(Ok((Reason::Parameter, Some(_)))) => Some(Ok(Reason::Parameter)),
                     Err(Ok(refusal)) => panic!("the canonical text {canonical} is {refusal:?}"),
                     Ok(()) => None,
                 };
@@ -837,7 +854,12 @@ fn options_are_judged_as_a_second_reading_judges_them() {
                     Err(
                         MediaTypeParserError::Length { constraint, .. }
                         | MediaTypeParserError::Constraint { constraint, .. },
-                    ) => Some(constraint),
+                    ) => Some(Err(constraint)),
+                    Err(MediaTypeParserError::Syntax {
+                        reason,
+                        index: None,
+                        ..
+                    }) => Some(Ok(reason)),
                     Err(other) => panic!("a write of a media type is {other:?}"),
                 };
                 assert_eq!(
@@ -855,11 +877,28 @@ fn options_are_judged_as_a_second_reading_judges_them() {
 
 type Judged = Result<(), Result<Refusal, Constraint>>;
 
+/// Where the first parameter begins: after the subtype, which ends at the first `;`, space or tab,
+/// the first octet that is no space, no tab and no `;`, once a `;` has been passed. Before a `;`,
+/// such an octet is no parameter's, and the text is refused at it whatever the options.
+fn first_parameter(text: &[u8]) -> Option<usize> {
+    let slash = text.iter().position(|&octet| octet == b'/')?;
+    let end = (slash + 1..text.len()).find(|&at| b"; \t".contains(&text[at]))?;
+    let mut passed = false;
+    for (at, &octet) in text.iter().enumerate().skip(end) {
+        match octet {
+            b';' => passed = true,
+            b' ' | b'\t' => {}
+            _ => return passed.then_some(at),
+        }
+    }
+    None
+}
+
 fn judged(
     text: &[u8],
     min: Option<usize>,
     max: Option<usize>,
-    allow: Option<bool>,
+    refuse: Option<bool>,
     types: Option<&[&str]>,
     suffixes: Option<&[&str]>,
 ) -> Judged {
@@ -869,10 +908,16 @@ fn judged(
     if characters(text) > max.unwrap_or(1024) {
         return Err(Err(Constraint::MaxLength));
     }
-    let value = second_read(text).map_err(Ok)?;
-    if allow == Some(false) && !value.parameters.is_empty() {
-        return Err(Err(Constraint::AllowParameters));
+    let read = second_read(text);
+    if refuse == Some(true) {
+        if let Some(start) = first_parameter(text) {
+            match read {
+                Err((_, Some(at))) if at < start => {}
+                _ => return Err(Ok((Reason::Parameter, Some(start)))),
+            }
+        }
     }
+    let value = read.map_err(Ok)?;
     if let Some(types) = types {
         if !types.iter().any(|name| name.to_lowercase() == value.type_) {
             return Err(Err(Constraint::Types));

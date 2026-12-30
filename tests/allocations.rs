@@ -397,6 +397,59 @@ fn a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room
     assert_eq!(most, 6_996);
 }
 
+/// Under `refuse_parameters` no parameter is kept, so a judgement of a text makes no list, of a
+/// text with room for a parameter or without, read or refused. A read that answers a media type
+/// makes its two allocations alone, and a refused write of a value nothing.
+#[test]
+fn a_judgement_under_refuse_parameters_makes_no_list() {
+    let refusing = MediaTypeFormat::builder()
+        .refuse_parameters(true)
+        .build()
+        .unwrap();
+    let mut sink = String::with_capacity(64);
+    for (text, valid) in [
+        ("a/b", true),
+        ("a/b;;;;", true),
+        ("a/b;  ;", true),
+        ("a/b;c=d", false),
+        ("a/b;;;;c=d;e=f", false),
+        ("a/b;c=d;C=f", false),
+    ] {
+        let calls: [(&str, &dyn Fn() -> bool); 8] = [
+            ("is_valid", &|| refusing.is_valid(text)),
+            ("read_str", &|| refusing.read_str(text).is_ok()),
+            ("try_read_str", &|| refusing.try_read_str(text).is_some()),
+            ("read_value", &|| {
+                refusing.read_value(text, |_, _, _| ()).is_ok()
+            }),
+            ("try_read_value", &|| {
+                refusing.try_read_value(text, |_, _, _| ()).is_some()
+            }),
+            ("is_writable_str", &|| refusing.is_writable_str(text)),
+            ("is_writable_parts", &|| {
+                refusing.is_writable_parts(text, 1, 3)
+            }),
+            ("read", &|| refusing.read(text).is_ok()),
+        ];
+        for (name, call) in calls {
+            let (answer, count) = counted(call);
+            assert_eq!(answer, valid, "{name} {text:?}");
+            if name != "read" || !valid {
+                assert_eq!(count, (0, 0, 0), "{name} {text:?}");
+            }
+        }
+        let (answer, count) = counted(|| refusing.write_str(&mut sink, text));
+        assert_eq!((answer.is_ok(), count), (valid, (0, 0, 0)), "{text:?}");
+        let (answer, count) = counted(|| refusing.try_read(text));
+        assert_eq!(answer.is_some(), valid, "{text:?}");
+        assert_eq!(count.0, if valid { 2 } else { 0 }, "{text:?}");
+    }
+    let media_type = MediaTypeFormat::STANDARD.read("a/b;c=d").unwrap();
+    let (answer, count) = counted(|| refusing.write(&mut sink, &media_type));
+    assert!(answer.is_err());
+    assert_eq!(count, (0, 0, 0));
+}
+
 /// Every call of `AcceptFormat` that judges a text makes no error and no list of ranges, and of a
 /// field with no element that has room for a parameter after its subtype's end, a `;` and four
 /// octets, a weight among them, allocates nothing; each element with room, up to the first refused,

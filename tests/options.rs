@@ -1,7 +1,7 @@
 //! The options: what makes no format, what each admits, the order they are judged in, and a list
 //! as a set.
 
-use ltr8_http::{BuildError, Constraint, MediaType, MediaTypeFormat, MediaTypeParserError};
+use ltr8_http::{BuildError, Constraint, MediaType, MediaTypeFormat, MediaTypeParserError, Reason};
 
 fn refused(format: &MediaTypeFormat<'_>, text: &str) -> Constraint {
     match format.read(text) {
@@ -9,6 +9,14 @@ fn refused(format: &MediaTypeFormat<'_>, text: &str) -> Constraint {
             MediaTypeParserError::Length { constraint, .. }
             | MediaTypeParserError::Constraint { constraint, .. },
         ) => constraint,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// The place of a refusal of the syntax, with its reason.
+fn syntax(format: &MediaTypeFormat<'_>, text: &str) -> (Reason, Option<usize>) {
+    match format.read(text) {
+        Err(MediaTypeParserError::Syntax { reason, index, .. }) => (reason, index),
         other => panic!("{text}: {other:?}"),
     }
 }
@@ -125,7 +133,7 @@ fn options_that_admit_something_make_a_format() {
     assert!(b().min_length(1024).build().is_ok());
     assert!(b().min_length(8192).max_length(8192).build().is_ok());
     assert!(b().min_length(10).max_length(10).build().is_ok());
-    assert!(b().allow_parameters(false).build().is_ok());
+    assert!(b().refuse_parameters(true).build().is_ok());
     assert!(b().types(&["a"]).build().is_ok());
     assert!(b().suffixes(&["json", "xml"]).build().is_ok());
     // The names of RFC 6838 section 4.2, whatever their case.
@@ -144,11 +152,17 @@ fn an_option_given_twice_keeps_the_second() {
     let first = b().min_length(5000).min_length(0).build().unwrap();
     assert_eq!(first, b().min_length(0).build().unwrap());
     let first = b()
-        .allow_parameters(false)
-        .allow_parameters(true)
+        .refuse_parameters(true)
+        .refuse_parameters(false)
         .build()
         .unwrap();
     assert!(first.is_valid("a/b;c=d"));
+    let first = b()
+        .refuse_parameters(false)
+        .refuse_parameters(true)
+        .build()
+        .unwrap();
+    assert!(!first.is_valid("a/b;c=d"));
     let first = b().types(&["a"]).types(&["b"]).build().unwrap();
     assert!(first.is_valid("b/c") && !first.is_valid("a/c"));
     let first = b().suffixes(&["a"]).suffixes(&["b"]).build().unwrap();
@@ -159,7 +173,7 @@ fn an_option_given_twice_keeps_the_second() {
     let given_default = b()
         .max_length(1024)
         .min_length(0)
-        .allow_parameters(true)
+        .refuse_parameters(false)
         .build()
         .unwrap();
     assert_eq!(given_default, MediaTypeFormat::STANDARD);
@@ -174,16 +188,16 @@ fn a_format_built_again_from_its_accessors_is_equal_to_it() {
         (
             standard.min_length(),
             standard.max_length(),
-            standard.allow_parameters(),
+            standard.refuse_parameters(),
             standard.types(),
             standard.suffixes()
         ),
-        (0, 1024, true, None, None)
+        (0, 1024, false, None, None)
     );
     for format in [
         standard,
         b().min_length(3).max_length(90).build().unwrap(),
-        b().allow_parameters(false)
+        b().refuse_parameters(true)
             .types(&["Text", "a"])
             .build()
             .unwrap(),
@@ -192,7 +206,7 @@ fn a_format_built_again_from_its_accessors_is_equal_to_it() {
         let mut again = b()
             .min_length(format.min_length())
             .max_length(format.max_length())
-            .allow_parameters(format.allow_parameters());
+            .refuse_parameters(format.refuse_parameters());
         if let Some(types) = format.types() {
             again = again.types(types);
         }
@@ -205,38 +219,106 @@ fn a_format_built_again_from_its_accessors_is_equal_to_it() {
     assert_eq!(format.types(), Some(["Text", "a"].as_slice()));
 }
 
+/// Under `refuse_parameters` the grammar reads every `;` and no parameter: an empty parameter is
+/// none, and the first parameter is refused at its first character, after the `;` and the spaces
+/// and tabs that follow it, whatever that character is and before any fault of its own. A fault
+/// before the parameters is met first, as the length is.
 #[test]
-fn allow_parameters_false_admits_a_media_type_with_no_parameter() {
+fn refuse_parameters_admits_a_media_type_with_no_parameter_and_refuses_one_where_it_begins() {
     let format = MediaTypeFormat::builder()
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .build()
         .unwrap();
     for text in [
         "a/b",
+        "a/b;",
+        "a/b; ",
+        "a/b;\t",
         "text/plain;",
         "text/plain; ;",
         "text/plain ; ;;",
         "A/B ;",
+        "a/b \t; \t;\t ",
     ] {
         assert!(format.read(text).is_ok(), "{text}");
-    }
-    for text in ["a/b;c=d", "a/b;;c=d", "a/b; c=\"\"", "a/b;c=d;"] {
         assert_eq!(
-            refused(&format, text),
-            Constraint::AllowParameters,
+            format.read(text),
+            MediaTypeFormat::STANDARD.read(text),
             "{text}"
         );
     }
-    let allowing = MediaTypeFormat::builder()
-        .allow_parameters(true)
+    for (text, at) in [
+        ("a/b;c=d", 4),
+        ("a/b; c=d", 5),
+        ("a/b;\tc=d", 5),
+        ("a/b; \t \tc=d", 8),
+        ("a/b;;c=d", 5),
+        ("a/b; ;c=d", 6),
+        ("a/b ;c=d", 5),
+        ("a/b;c=d;", 4),
+        ("a/b; c=\"\"", 5),
+        // The parameter's own fault comes after it: of its name, its value, its quote, a repeat
+        // and what follows it.
+        ("a/b;c", 4),
+        ("a/b; c", 5),
+        ("a/b;=", 4),
+        ("a/b;\"x\"", 4),
+        ("a/b;c=", 4),
+        ("a/b;c=\"d", 4),
+        ("a/b;c=d ", 4),
+        ("a/b;c=d;c=e", 4),
+        ("a/b;c=d/", 4),
+        // Any character that is no `;`, space or tab begins one, a control and one beyond ASCII
+        // among them.
+        ("a/b;/", 4),
+        ("a/b;\u{1}", 4),
+        ("a/b; \u{e9}=d", 5),
+        ("a/b;\r\n", 4),
+    ] {
+        assert_eq!(
+            syntax(&format, text),
+            (Reason::Parameter, Some(at)),
+            "{text}"
+        );
+    }
+    assert!(matches!(
+        format.read(b"a/b;\xFF".as_slice()),
+        Err(MediaTypeParserError::Syntax {
+            reason: Reason::Parameter,
+            index: Some(4),
+            ..
+        })
+    ));
+    // A fault before the parameters is met first.
+    for text in [
+        "a/*;c=d",
+        "a b;c=d",
+        "a/b c;d=e",
+        "\u{e9}/b;c=d",
+        "/b;c=d",
+        "ab;c=d",
+    ] {
+        assert_eq!(
+            format.read(text),
+            MediaTypeFormat::STANDARD.read(text),
+            "{text}"
+        );
+    }
+    // The length is judged first.
+    let short = MediaTypeFormat::builder()
+        .refuse_parameters(true)
+        .max_length(6)
         .build()
         .unwrap();
-    assert!(allowing.is_valid("a/b;c=d"));
-    // A text that is no media type is refused for that first.
-    assert!(matches!(
-        format.read("a/b;c"),
-        Err(MediaTypeParserError::Syntax { .. })
-    ));
+    assert_eq!(refused(&short, "a/b;c=d"), Constraint::MaxLength);
+    // Under `false`, and unset, a parameter is read.
+    let reading = MediaTypeFormat::builder()
+        .refuse_parameters(false)
+        .build()
+        .unwrap();
+    assert_eq!(reading, MediaTypeFormat::STANDARD);
+    assert!(reading.is_valid("a/b;c=d"));
+    assert_eq!(syntax(&reading, "a/b; c"), (Reason::ParameterName, Some(6)));
 }
 
 #[test]
@@ -299,12 +381,15 @@ fn types_and_suffixes_compare_without_case_and_suffixes_end_a_subtype_after_a_pl
 #[test]
 fn the_options_on_the_media_type_are_judged_in_their_order() {
     let all = MediaTypeFormat::builder()
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .types(&["image"])
         .suffixes(&["xml"])
         .build()
         .unwrap();
-    assert_eq!(refused(&all, "text/plain;a=b"), Constraint::AllowParameters);
+    assert_eq!(
+        syntax(&all, "text/plain;a=b"),
+        (Reason::Parameter, Some(11))
+    );
     assert_eq!(refused(&all, "text/plain"), Constraint::Types);
     assert_eq!(refused(&all, "image/plain"), Constraint::Suffixes);
     assert!(all.is_valid("image/svg+xml"));
@@ -322,9 +407,9 @@ fn the_options_on_the_media_type_are_judged_in_their_order() {
     assert_eq!(refused(&short, "text/plain"), Constraint::MaxLength);
 }
 
-/// A write of a media type is judged by the length of its canonical text and then by the options
-/// on it, in their order, and names the first broken. Where it is an option, its places are in the
-/// text it would have appended.
+/// A write of a media type is judged by the length of its canonical text, then by a parameter
+/// under `refuse_parameters`, and then by the options on it, in their order, and names the first
+/// broken. Where it is an option, its places are in the text it would have appended.
 #[test]
 fn a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type() {
     let written = |format: &MediaTypeFormat<'_>, media_type: &MediaType| {
@@ -340,7 +425,7 @@ fn a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type() {
     let format = MediaTypeFormat::builder()
         .min_length(1000)
         .max_length(1001)
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .types(&["image"])
         .suffixes(&["xml"])
         .build()
@@ -355,15 +440,29 @@ fn a_write_is_judged_by_its_length_and_then_the_options_on_the_media_type() {
         })
     ));
     let options = MediaTypeFormat::builder()
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .types(&["image"])
         .suffixes(&["xml"])
         .build()
         .unwrap();
     assert!(matches!(
         written(&options, &value),
+        Err(MediaTypeParserError::Syntax {
+            reason: Reason::Parameter,
+            index: None,
+            ..
+        })
+    ));
+    // `false` writes the parameters, and the options after it judge.
+    let reading = MediaTypeFormat::builder()
+        .refuse_parameters(false)
+        .types(&["image"])
+        .build()
+        .unwrap();
+    assert!(matches!(
+        written(&reading, &value),
         Err(MediaTypeParserError::Constraint {
-            constraint: Constraint::AllowParameters,
+            constraint: Constraint::Types,
             slash: 4,
             subtype_end: 10,
             ..

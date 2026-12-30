@@ -72,7 +72,7 @@ fn formats() -> [MediaTypeFormat<'static>; 5] {
     [
         MediaTypeFormat::STANDARD,
         b().min_length(8).max_length(20).build().unwrap(),
-        b().allow_parameters(false).build().unwrap(),
+        b().refuse_parameters(true).build().unwrap(),
         b().types(&["text", "A"]).build().unwrap(),
         b().suffixes(&["json", "plain"])
             .max_length(8192)
@@ -202,7 +202,7 @@ fn a_write_is_held_to_the_bounds_and_a_refused_one_writes_nothing() {
         .read("application/ld+json;  profile=x")
         .unwrap();
     let b = MediaTypeFormat::builder;
-    let cases: [(MediaTypeFormat<'static>, Option<MediaTypeParserError>); 6] = [
+    let cases: [(MediaTypeFormat<'static>, Option<MediaTypeParserError>); 7] = [
         (MediaTypeFormat::STANDARD, None),
         (b().min_length(29).max_length(29).build().unwrap(), None),
         (
@@ -214,8 +214,12 @@ fn a_write_is_held_to_the_bounds_and_a_refused_one_writes_nothing() {
             Some(length(Constraint::MinLength, 29, 30)),
         ),
         (
-            b().allow_parameters(false).build().unwrap(),
-            Some(option(Constraint::AllowParameters, 11, 19)),
+            b().refuse_parameters(true).build().unwrap(),
+            Some(parameter()),
+        ),
+        (
+            b().refuse_parameters(true).max_length(28).build().unwrap(),
+            Some(length(Constraint::MaxLength, 29, 28)),
         ),
         (
             b().suffixes(&["xml"]).build().unwrap(),
@@ -261,6 +265,29 @@ fn length(constraint: Constraint, count: u64, bound: u64) -> MediaTypeParserErro
     }
 }
 
+/// The refusal of a write of a media type with a parameter under `refuse_parameters`, which names
+/// no index.
+fn parameter() -> MediaTypeParserError {
+    let error = MediaTypeFormat::builder()
+        .refuse_parameters(true)
+        .build()
+        .unwrap()
+        .write(
+            &mut String::new(),
+            &MediaTypeFormat::STANDARD.read("a/b;c=d").unwrap(),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        MediaTypeParserError::Syntax {
+            reason: Reason::Parameter,
+            index: None,
+            ..
+        }
+    ));
+    error
+}
+
 fn option(constraint: Constraint, slash: usize, subtype_end: usize) -> MediaTypeParserError {
     // A text of that type and subtype, with a parameter, refused by the option.
     let text = format!(
@@ -270,7 +297,6 @@ fn option(constraint: Constraint, slash: usize, subtype_end: usize) -> MediaType
     );
     let b = MediaTypeFormat::builder;
     let format = match constraint {
-        Constraint::AllowParameters => b().allow_parameters(false).build(),
         Constraint::Types => b().types(&["zz"]).build(),
         _ => b().suffixes(&["xml"]).build(),
     };
@@ -409,9 +435,27 @@ fn what_a_format_reads_it_writes_but_where_min_length_judges_the_spelling() {
                     assert_eq!(format.read(&sink), Ok(media_type.clone()), "{sink}");
                 }
                 Err(error) => {
-                    // The canonical text is refused by the read as the write refused it.
+                    // The canonical text is refused by the read as the write refused it, but that a
+                    // write of a value names no index for a parameter.
                     let canonical = media_type.to_string();
-                    assert_eq!(format.read(&canonical), Err(error), "{canonical}");
+                    match error {
+                        MediaTypeParserError::Syntax {
+                            reason: Reason::Parameter,
+                            index: None,
+                            ..
+                        } => assert!(
+                            matches!(
+                                format.read(&canonical),
+                                Err(MediaTypeParserError::Syntax {
+                                    reason: Reason::Parameter,
+                                    index: Some(_),
+                                    ..
+                                })
+                            ),
+                            "{canonical}"
+                        ),
+                        _ => assert_eq!(format.read(&canonical), Err(error), "{canonical}"),
+                    }
                     if format.is_valid(&text) {
                         assert!(matches!(
                             error,

@@ -12,7 +12,11 @@ use ltr8_http::{
 #[test]
 fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
     let read = |text: &[u8]| MediaTypeFormat::STANDARD.read(text).unwrap_err();
-    let cases: [(_, &str, &str); 14] = [
+    let refusing = MediaTypeFormat::builder()
+        .refuse_parameters(true)
+        .build()
+        .unwrap();
+    let cases: [(_, &str, &str); 15] = [
         (
             read(b"text"),
             "no slash between the type and the subtype",
@@ -54,6 +58,11 @@ fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
             "Syntax { reason: Separator, index: Some(7) }",
         ),
         (
+            refusing.read(b"a/b; \t\xC3\xA9=d").unwrap_err(),
+            "a parameter, which refuse_parameters refuses, at byte 6",
+            "Syntax { reason: Parameter, index: Some(6) }",
+        ),
+        (
             read(b"a/b;c"),
             "a parameter that is not a name and an equals sign, at byte 5",
             "Syntax { reason: ParameterName, index: Some(5) }",
@@ -88,6 +97,17 @@ fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
         assert_eq!(refusal.to_string(), message);
         assert_eq!(format!("{refusal:?}"), debug);
     }
+    // A write of a value has no text to point into, so its refusal names no index.
+    let media_type = MediaTypeFormat::STANDARD.read("a/b;SECRET=c").unwrap();
+    let refusal = refusing.write(&mut String::new(), &media_type).unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        "a parameter, which refuse_parameters refuses"
+    );
+    assert_eq!(
+        format!("{refusal:?}"),
+        "Syntax { reason: Parameter, index: None }"
+    );
 }
 
 /// The text refused never reaches a message or a `Debug`.
@@ -157,15 +177,6 @@ fn a_refusal_of_an_option_names_the_option() {
         build.build().unwrap().read(text).unwrap_err()
     };
     let b = MediaTypeFormat::builder;
-    let refusal = value(b().allow_parameters(false), "a/b;SECRET=c");
-    assert_eq!(
-        refusal.to_string(),
-        "the media type has a parameter, which allow_parameters refuses"
-    );
-    assert_eq!(
-        format!("{refusal:?}"),
-        "Constraint { constraint: AllowParameters, slash: 1, subtype_end: 3 }"
-    );
     let refusal = value(b().types(&["image"]), "SECRET/b");
     assert_eq!(refusal.to_string(), "the type is none of the types");
     assert_eq!(
@@ -225,25 +236,25 @@ fn a_build_refusal_says_why_and_a_format_shows_its_options() {
     let format = MediaTypeFormat::builder()
         .min_length(2)
         .max_length(9)
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .types(&["text"])
         .suffixes(&["json"])
         .build()
         .unwrap();
     assert_eq!(
         format!("{format:?}"),
-        "MediaTypeFormat { min_length: 2, max_length: 9, allow_parameters: false, \
+        "MediaTypeFormat { min_length: 2, max_length: 9, refuse_parameters: true, \
          types: Some([\"text\"]), suffixes: Some([\"json\"]) }"
     );
     assert_eq!(
         format!("{:?}", MediaTypeFormat::STANDARD),
-        "MediaTypeFormat { min_length: 0, max_length: 1024, allow_parameters: true, \
+        "MediaTypeFormat { min_length: 0, max_length: 1024, refuse_parameters: false, \
          types: None, suffixes: None }"
     );
     // The builder shows the options as they were given.
     assert_eq!(
         format!("{:?}", MediaTypeFormat::builder().max_length(9)),
-        "MediaTypeFormatBuilder { min_length: None, max_length: Some(9), allow_parameters: None, \
+        "MediaTypeFormatBuilder { min_length: None, max_length: Some(9), refuse_parameters: false, \
          types: None, suffixes: None }"
     );
 }
@@ -280,7 +291,7 @@ fn no_path_of_a_refusal_shows_the_text() {
         .min_length(40)
         .types(&["image"])
         .suffixes(&["json"])
-        .allow_parameters(false)
+        .refuse_parameters(true)
         .build()
         .unwrap();
     let mut refusals = Vec::new();
@@ -307,6 +318,16 @@ fn no_path_of_a_refusal_shows_the_text() {
     for text in ["SECRETx/b", "image/SECRETx", "image/a+json;SECRETx=\u{e9}"] {
         refusals.push(options.read(text).unwrap_err());
     }
+    // A parameter under `refuse_parameters`, read at its first character and written as a value.
+    let refusing = MediaTypeFormat::builder()
+        .refuse_parameters(true)
+        .build()
+        .unwrap();
+    refusals.push(refusing.read("SECRETx/b; SECRETx=\u{e9}").unwrap_err());
+    let media_type = MediaTypeFormat::STANDARD
+        .read("SECRETx/b;SECRETx=\"\\\"\"")
+        .unwrap();
+    refusals.push(refusing.write(&mut String::new(), &media_type).unwrap_err());
     let mut constraints = 0;
     for refusal in &refusals {
         for shown in [
@@ -326,7 +347,7 @@ fn no_path_of_a_refusal_shows_the_text() {
     }
     assert_eq!(
         (refusals.len(), constraints),
-        (112, 24),
+        (114, 24),
         "refusals and constraints"
     );
 }

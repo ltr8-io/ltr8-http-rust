@@ -557,11 +557,11 @@ refused for its character, and 127 letters and 0xBF are 128 code points.
 
 **A refusal of a length carries its count and its bound.** `Length { constraint, count, bound }`:
 the `count` is the text's code points, and the `bound` the figure the length was held to, the
-default 1,024 where `max_length` is not set. A refusal by `types` or `suffixes`
-is `Constraint { constraint, slash, subtype_end }`: the index of the `/` and of the subtype's end,
-so that a caller finds the type and the subtype in its own text. Each is a figure, and nothing of
-the text. `MediaTypeParserError` is the base of the three kinds, as the enum of every refusal of a
-read or a write; a later version may add a kind, so a `match` on it keeps an arm for the rest.
+default 1,024 where `max_length` is not set. A refusal by `types` or `suffixes` is
+`Constraint { constraint, slash, subtype_end }`: the index of the `/` and of the subtype's end, so
+that a caller finds the type and the subtype in its own text. Each is a figure, and nothing of the
+text. `MediaTypeParserError` is the base of the three kinds, as the enum of every refusal of a read
+or a write; a later version may add a kind, so a `match` on it keeps an arm for the rest.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index, the option and its figures, and never the text, so it is safe to log. The message says
@@ -677,16 +677,16 @@ halving, and gives them back: two allocations, of 12 bytes for each of k places,
 fewer of the `;` after the subtype's end and a quarter of the octets after it. It makes them exactly
 where the length is admitted, a `/` is found, the type and the subtype are names, and after the
 subtype's end there are a `;` and at least four octets, whether a parameter stands there or not and
-whether the text is refused or not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`,
-`a/b;c` and `a b;c=d` do not. Under `refuse_parameters` no parameter is kept, and no list is made
+whether the text is refused or not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`, `a/b;c`
+and `a b;c=d` do not. Under `refuse_parameters` no parameter is kept, and no list is made
 (`a_judgement_under_refuse_parameters_makes_no_list`). Of any other text it allocates nothing. The
-calls that judge a text
-are `is_valid`, `read_str`, `try_read_str`, `read_value`, `try_read_value`, `try_read`, `read`,
-`write_str`, `write_parts`, `is_writable_str` and `is_writable_parts`; a read that answers a media
-type makes its two allocations beside them. A write of a value and a check of one allocate nothing,
-but what the sink grows by. A text makes lists of at most 6,996 bytes at a `max_length` of 1,024,
-and 56,148 at 8,192. The lists are the library's one allocation in a check: a check with none would
-compare each name with every other, or hold a list of 4 KB on the stack at every call.
+calls that judge a text are `is_valid`, `read_str`, `try_read_str`, `read_value`, `try_read_value`,
+`try_read`, `read`, `write_str`, `write_parts`, `is_writable_str` and `is_writable_parts`; a read
+that answers a media type makes its two allocations beside them. A write of a value and a check of
+one allocate nothing, but what the sink grows by. A text makes lists of at most 6,996 bytes at a
+`max_length` of 1,024, and 56,148 at 8,192. The lists are the library's one allocation in a check: a
+check with none would compare each name with every other, or hold a list of 4 KB on the stack at
+every call.
 `a_judgement_of_a_text_allocates_nothing_but_the_two_lists_of_a_text_with_room_for_a_parameter`
 holds the rule and the bound of 1,024.
 

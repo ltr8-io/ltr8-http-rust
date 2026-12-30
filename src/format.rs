@@ -54,8 +54,8 @@ const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 /// least four octets, whether a parameter stands there or not and whether the text is refused or
 /// not: `a/b;c=d`, `a/b;;;;` and `a/b;  ;` make them, and `a/b`, `a/b;c` and `a b;c=d` do not.
 /// Under `refuse_parameters` no parameter is kept, and no list is made. Of any other text it
-/// allocates nothing. A text makes lists of at most 6,996 bytes at a
-/// `max_length` of 1,024, and 56,148 at 8,192.
+/// allocates nothing. A text makes lists of at most 6,996 bytes at a `max_length` of 1,024, and
+/// 56,148 at 8,192.
 ///
 /// The calls that judge a text are [`is_valid`](Self::is_valid), [`read_str`](Self::read_str),
 /// [`try_read_str`](Self::try_read_str), [`read_value`](Self::read_value),

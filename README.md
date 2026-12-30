@@ -134,12 +134,12 @@ or the end.
 **What a write writes.** `write` appends the canonical text that `Display` writes, and the format's
 read of it answers an equal media type. A write is held to the format's options: the length of the
 canonical text first, then a parameter under `refuse_parameters`, refused as a `Syntax` for
-`Parameter` with no index, as the read of that text would refuse it, and then `types` and
-`suffixes`, as a read judges them; a refusal by one of those two is a `Constraint` whose `slash` and
-`subtype_end` are in the text the write would have appended. That is the one place the read and the
-write part: a length judges the spelling, and the canonical text may be shorter than the text read,
-so a text read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points, is
-written `a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
+`Parameter` at the first parameter of that text, as the read of it would refuse it, and then `types`
+and `suffixes`, as a read judges them; a refusal by one of those two is a `Constraint` whose `slash`
+and `subtype_end` are in the text the write would have appended. That is the one place the read and
+the write part: a length judges the spelling, and the canonical text may be shorter than the text
+read, so a text read under a `min_length` may be refused to write, as `a/b ; c=d`, nine code points,
+is written `a/b;c=d`, seven. `read_str` and `write_str` go both ways under every option, and so do
 `read_value` and `write_parts`. A refused write appends nothing. `write_parts` panics where the text
 is of a length the format admits, and either it holds a `/` and `slash` is not its first `/` or
 `subtype_end` is not the first `;`, space or tab after it, or the text's end; or it holds no `/` and
@@ -540,7 +540,7 @@ for its range at 6, and not for its type at 2.
 | `SubtypeCharacter` | a character a subtype may not hold where it stands | that character |
 | `TrailingWhitespace` | spaces or tabs end the text after no `;` | the first of them |
 | `Separator` | a character other than `;` where a `;` or the end belongs | that character |
-| `Parameter` | under `refuse_parameters`, a parameter: after a `;` and the spaces and tabs that follow it, a character other than `;` | that character; none of a write of a media type |
+| `Parameter` | under `refuse_parameters`, a parameter: after a `;` and the spaces and tabs that follow it, a character other than `;` | that character; of a write of a media type, the first parameter of the canonical text it would have appended |
 | `ParameterName` | a parameter that is not a name and a `=` | the byte after the name |
 | `UnclosedQuote` | a quoted value with no closing `"` | the opening `"` |
 | `QuotedPair` | a `\` not followed by a tab, a space or visible ASCII | the `\` |

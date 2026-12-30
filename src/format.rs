@@ -309,7 +309,8 @@ impl<'a> MediaTypeFormat<'a> {
     ///
     /// The canonical text is of a length the options refuse, a [`MediaTypeParserError::Length`];
     /// or the media type has a parameter under `refuse_parameters`, a
-    /// [`MediaTypeParserError::Syntax`] for [`Reason::Parameter`] with no index; or it is one that
+    /// [`MediaTypeParserError::Syntax`] for [`Reason::Parameter`] whose index is the first
+    /// parameter's in the canonical text the write would have appended; or it is one that
     /// `types` or `suffixes` refuse, a [`MediaTypeParserError::Constraint`] whose places are in the
     /// text the write would have appended. They are judged in that order. Nothing is appended.
     pub fn write<S: Sink>(
@@ -472,12 +473,12 @@ impl<'a> MediaTypeFormat<'a> {
             (Constraint::MaxLength, self.max_length)
         } else {
             let (parameters, slash, subtype_end) = media_type.parts();
-            // The read of the text gives an index, and a write of a value has no text to point
-            // into.
+            // As the read of the canonical text refuses it: its first parameter begins after the
+            // `;` that ends the subtype, which no whitespace follows.
             if self.refuse_parameters && parameters > 0 {
                 return Err(MediaTypeParserError::Syntax {
                     reason: Reason::Parameter,
-                    index: None,
+                    index: Some(subtype_end + 1),
                 });
             }
             let broken = self.broken(

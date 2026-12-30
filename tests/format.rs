@@ -265,27 +265,83 @@ fn length(constraint: Constraint, count: u64, bound: u64) -> MediaTypeParserErro
     }
 }
 
-/// The refusal of a write of a media type with a parameter under `refuse_parameters`, which names
-/// no index.
+/// The refusal of a write of a media type with a parameter under `refuse_parameters`, which is the
+/// read's of the canonical text, here `application/ld+json;profile=x`, its first parameter at 20.
 fn parameter() -> MediaTypeParserError {
     let error = MediaTypeFormat::builder()
         .refuse_parameters(true)
         .build()
         .unwrap()
-        .write(
-            &mut String::new(),
-            &MediaTypeFormat::STANDARD.read("a/b;c=d").unwrap(),
-        )
+        .read("application/ld+json;profile=x")
         .unwrap_err();
     assert!(matches!(
         error,
         MediaTypeParserError::Syntax {
             reason: Reason::Parameter,
-            index: None,
+            index: Some(20),
             ..
         }
     ));
     error
+}
+
+/// A write of a media type under `refuse_parameters` is refused exactly as the read of the
+/// canonical text it would have appended: the reason, and the index of the first parameter in that
+/// text, after the `;` that ends the subtype, whatever spelling the value was read from. The
+/// options after it, and a length before it, keep their order.
+#[test]
+fn a_write_refused_for_a_parameter_is_refused_as_the_read_of_its_canonical_text() {
+    let b = MediaTypeFormat::builder;
+    let formats = [
+        b().refuse_parameters(true).build().unwrap(),
+        b().refuse_parameters(true)
+            .max_length(8192)
+            .build()
+            .unwrap(),
+        b().refuse_parameters(true).types(&["zz"]).build().unwrap(),
+        b().refuse_parameters(true)
+            .suffixes(&["json"])
+            .build()
+            .unwrap(),
+        b().refuse_parameters(true).min_length(30).build().unwrap(),
+    ];
+    for (text, at) in [
+        ("a/b;c=d", 4),
+        ("a/b ; c=d", 4),
+        ("A/B;\tc=d;e=f", 4),
+        ("text/html; charset=UTF-8", 10),
+        ("application/ld+json;  profile=\"x y\"", 20),
+        ("x.y/a+b+json;;;q=\"\\\"\"", 13),
+        (&format!("{}/{};z=1", "t".repeat(127), "s".repeat(127)), 256),
+    ] {
+        let media_type = MediaTypeFormat::builder()
+            .max_length(8192)
+            .build()
+            .unwrap()
+            .read(text)
+            .unwrap();
+        let canonical = media_type.to_string();
+        for format in formats {
+            let mut sink = String::from("<");
+            let written = format.write(&mut sink, &media_type);
+            assert_eq!(written, format.read(&canonical).map(|_| ()), "{text}");
+            assert_eq!(sink, "<");
+            assert!(!format.is_writable(&media_type));
+            if format.min_length() == 0 {
+                assert!(
+                    matches!(
+                        written,
+                        Err(MediaTypeParserError::Syntax {
+                            reason: Reason::Parameter,
+                            index: Some(index),
+                            ..
+                        }) if index == at
+                    ),
+                    "{text}: {written:?}"
+                );
+            }
+        }
+    }
 }
 
 fn option(constraint: Constraint, slash: usize, subtype_end: usize) -> MediaTypeParserError {
@@ -435,27 +491,10 @@ fn what_a_format_reads_it_writes_but_where_min_length_judges_the_spelling() {
                     assert_eq!(format.read(&sink), Ok(media_type.clone()), "{sink}");
                 }
                 Err(error) => {
-                    // The canonical text is refused by the read as the write refused it, but that a
-                    // write of a value names no index for a parameter.
+                    // The canonical text is refused by the read as the write refused it, its index
+                    // among the rest.
                     let canonical = media_type.to_string();
-                    match error {
-                        MediaTypeParserError::Syntax {
-                            reason: Reason::Parameter,
-                            index: None,
-                            ..
-                        } => assert!(
-                            matches!(
-                                format.read(&canonical),
-                                Err(MediaTypeParserError::Syntax {
-                                    reason: Reason::Parameter,
-                                    index: Some(_),
-                                    ..
-                                })
-                            ),
-                            "{canonical}"
-                        ),
-                        _ => assert_eq!(format.read(&canonical), Err(error), "{canonical}"),
-                    }
+                    assert_eq!(format.read(&canonical), Err(error), "{canonical}");
                     if format.is_valid(&text) {
                         assert!(matches!(
                             error,

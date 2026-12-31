@@ -8,9 +8,6 @@ port; its patch is this port's own.
 The parser is replaced by a format, one value that reads a media type and writes it under the same
 options (Refs ltr8-io/ltr8-io-standards#99). Each break below is against 1.0.0.
 
-The tests read the hub's suite at version 3 of the case format, through the reader the Rust ports
-share. The published crate is unchanged by it.
-
 Removed:
 
 - `MediaTypeParser` and `MediaTypeParserBuilder`, with `ANY`, `builder()`, `parse`, `is_valid` and
@@ -94,9 +91,6 @@ Changed:
   max_length, 3".
 - A media type's parameter values are spelled by the field grammar's code, and its parameters read
   by the same quoted string. No answer changes.
-- The conformance suite, at the commit `scripts/fetch-references.sh` pins, holds the cases of the
-  field grammar and of `Accept`, and the cases of `refuse_parameters` in place of those of
-  `allow_parameters`.
 
 ## 1.0.0 - 2026-12-17
 

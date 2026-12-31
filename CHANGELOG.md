@@ -86,7 +86,6 @@ Changed:
 - A write is held to the format's options, the length of the canonical text first, as a read is:
   `MediaTypeFormat::STANDARD` refuses to write a media type of more than 1,024 code points.
   `Display` is held to no bound. `violation` judged no length; `is_writable` judges it.
-- A format given an option as its default, as a `max_length` of 1,024, is equal to one given none.
 - A refusal's message names the length and the bound: "the text is 4 code points, longer than
   max_length, 3".
 - A media type's parameter values are spelled by the field grammar's code, and its parameters read

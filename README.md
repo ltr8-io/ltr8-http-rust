@@ -29,7 +29,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-ltr8-http = "1.0"
+ltr8-http = "1.1"
 ```
 
 ## Use

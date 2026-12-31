@@ -3,13 +3,10 @@
 What each version of `ltr8-http` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.1.0 - YYYY-MM-DD
 
 The parser is replaced by a format, one value that reads a media type and writes it under the same
 options (Refs ltr8-io/ltr8-io-standards#99). Each break below is against 1.0.0.
-
-The tests read the hub's suite at version 3 of the case format, through the reader the Rust ports
-share. The published crate is unchanged by it.
 
 Removed:
 
@@ -89,14 +86,10 @@ Changed:
 - A write is held to the format's options, the length of the canonical text first, as a read is:
   `MediaTypeFormat::STANDARD` refuses to write a media type of more than 1,024 code points.
   `Display` is held to no bound. `violation` judged no length; `is_writable` judges it.
-- A format given an option as its default, as a `max_length` of 1,024, is equal to one given none.
 - A refusal's message names the length and the bound: "the text is 4 code points, longer than
   max_length, 3".
 - A media type's parameter values are spelled by the field grammar's code, and its parameters read
   by the same quoted string. No answer changes.
-- The conformance suite, at the commit `scripts/fetch-references.sh` pins, holds the cases of the
-  field grammar and of `Accept`, and the cases of `refuse_parameters` in place of those of
-  `allow_parameters`.
 
 ## 1.0.0 - 2026-12-17
 
